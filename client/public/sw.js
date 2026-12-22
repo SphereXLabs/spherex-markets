@@ -1,27 +1,43 @@
-const CACHE = 'spherex-v1';
-const ASSETS = ['/', '/index.html', '/favicon.svg'];
+// Hashed assets never change, so they are served from the cache. Pages always
+// come from the network and fall back to the cache only when offline; a new
+// deployment is therefore visible on the next load.
+const CACHE = 'spherex-v2';
+const SCOPE = self.registration.scope;
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
-  self.skipWaiting();
+self.addEventListener('install', () => self.skipWaiting());
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith('spherex-') && k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-  );
-  self.clients.claim();
+async function put(key, response) {
+  if (response.ok) {
+    const cache = await caches.open(CACHE);
+    await cache.put(key, response.clone());
+  }
+  return response;
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
+  const path = request.url.slice(SCOPE.length);
+  if (path.startsWith('api/')) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).then((res) => put(SCOPE, res)).catch(async () => (await caches.match(SCOPE)) || Response.error())
+    );
+  } else if (path.startsWith('assets/')) {
+    event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((res) => put(request, res))));
+  }
 });
 
-self.addEventListener('fetch', (e) => {
-  if (e.request.url.includes('/api/')) return;
-  e.respondWith(
-    caches.match(e.request).then((cached) => cached || fetch(e.request).then((res) => {
-      if (res.ok && e.request.method === 'GET') {
-        const clone = res.clone();
-        caches.open(CACHE).then((c) => c.put(e.request, clone));
-      }
-      return res;
-    }))
-  );
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(`${SCOPE}alarmlar`));
 });

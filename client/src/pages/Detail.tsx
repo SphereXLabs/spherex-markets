@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { api, NewsItem } from '../api';
-import { usePolling, formatPrice, formatChange, formatVolume, formatDate } from '../hooks';
+import { usePolling, formatPrice, formatChange, formatNumber, formatVolume, formatDate } from '../hooks';
 import PriceChart from '../components/PriceChart';
 import { ChangeBadge, StatCard, Loading, ErrorBox } from '../components/UI';
 import NewsModal from '../components/NewsModal';
+import { tr } from '../lib/i18n';
 
 export default function Detail() {
   const { type, id } = useParams<{ type: string; id: string }>();
@@ -21,7 +22,7 @@ export default function Detail() {
     type === 'crypto'
   );
   const onchain = usePolling(
-    () => api.cryptoOnchain(id!),
+    () => api.crypto.onchain(id!),
     120000,
     type === 'crypto'
   );
@@ -37,47 +38,41 @@ export default function Detail() {
     type === 'metal'
   );
 
+  const main = { stock, crypto, forex, metal }[type as 'stock' | 'crypto' | 'forex' | 'metal'];
+  const CURRENCY_WORDS: Record<string, string> = { USD: 'dolar', EUR: 'euro', GBP: 'sterlin', JPY: 'yen', TRY: 'lira' };
+  // Stock names carry suffixes ("(C)", "A.Ş.") that headlines leave out.
+  const topic = type === 'forex' ? CURRENCY_WORDS[forexParts[0]] || forexParts[0]
+    : (stock.data || crypto.data || metal.data)?.name.replace(/\(.*?\)/g, '').trim() || '';
   const newsQuery = usePolling(
-    () => {
-      if (type === 'crypto') return api.news({ q: id! });
-      if (type === 'metal') return api.news({ q: metal.data?.name || id!, region: 'tr' });
-      if (type === 'stock') {
-        const name = stock.data?.name || id!.replace('.IS', '');
-        return api.news({ q: name, region: id!.includes('.IS') ? 'tr' : 'all' });
-      }
-      return api.news({ q: `${forexParts[0]} ${forexParts[1]}`, region: 'tr' });
-    },
-    300000
+    () => api.news({ q: topic, region: type === 'crypto' || (type === 'stock' && !id!.endsWith('.IS')) ? 'all' : 'tr' }),
+    300000,
+    !!topic,
+    topic
   );
 
-  const loading = (type === 'stock' && stock.loading) ||
-    (type === 'crypto' && crypto.loading) ||
-    (type === 'forex' && forex.loading) ||
-    (type === 'metal' && metal.loading);
-
-  if (loading) return <Loading text="Detay verileri yükleniyor..." />;
+  if (main?.loading && !main.data) return <Loading text={tr('Detay verileri yükleniyor...')} />;
 
   // ─── Stock Detail ───
   if (type === 'stock' && stock.data) {
     const s = stock.data;
     const isBist = s.market === 'BIST' || s.symbol.includes('.IS');
     const isBank = s.sector === 'banka';
-    const chartColor = s.changePercent >= 0 ? '#34d399' : '#f87171';
+    const chartColor = (s.changePercent ?? 0) >= 0 ? '#34d399' : '#f87171';
     return (
       <DetailLayout
         backTo={isBank ? '/bankalar' : isBist ? '/bist' : '/borsa'}
-        backLabel={isBank ? 'Türk Bankaları' : isBist ? 'BIST' : 'Global Borsa'}
+        backLabel={isBank ? tr('Türk Bankaları') : isBist ? 'BIST' : 'Global Borsa'}
         title={s.name}
-        subtitle={[s.symbol.replace('.IS', ''), s.market, s.sector, s.type].filter(Boolean).join(' · ')}
+        subtitle={[s.symbol.replace('.IS', ''), s.market, tr(s.type || '')].filter(Boolean).join(' · ')}
         price={formatPrice(s.price, s.currency)}
         change={s.changePercent}
         chart={<PriceChart data={s.history} color={chartColor} height={350} currency={s.currency} />}
         stats={[
-          { label: 'Günlük Hacim', value: formatVolume(s.volume) },
-          { label: 'Piyasa Değeri', value: formatVolume(s.marketCap) },
-          { label: '52H En Yüksek', value: formatPrice(s.high52, s.currency) },
-          { label: '52H En Düşük', value: formatPrice(s.low52, s.currency) },
-          ...(s.pe ? [{ label: 'F/K Oranı', value: s.pe.toFixed(2) }] : []),
+          { label: tr('Günlük Hacim'), value: formatVolume(s.volume) },
+          { label: tr('Piyasa Değeri'), value: formatVolume(s.marketCap) },
+          { label: tr('52H En Yüksek'), value: formatPrice(s.high52, s.currency) },
+          { label: tr('52H En Düşük'), value: formatPrice(s.low52, s.currency) },
+          ...(s.pe ? [{ label: tr('F/K Oranı'), value: s.pe.toFixed(2) }] : []),
         ]}
         news={newsQuery.data || []}
         newsLoading={newsQuery.loading}
@@ -88,11 +83,11 @@ export default function Detail() {
   // ─── Crypto Detail ───
   if (type === 'crypto' && crypto.data) {
     const c = crypto.data;
-    const chartColor = c.change24h >= 0 ? '#fbbf24' : '#f87171';
+    const chartColor = (c.change24h ?? 0) >= 0 ? '#fbbf24' : '#f87171';
     return (
       <DetailLayout
         backTo="/kripto"
-        backLabel="Kripto"
+        backLabel={tr('Kripto')}
         title={c.name}
         subtitle={c.symbol.toUpperCase()}
         image={c.image}
@@ -100,27 +95,22 @@ export default function Detail() {
         change={c.change24h}
         chart={<PriceChart data={c.history} color={chartColor} height={350} />}
         stats={[
-          { label: 'Piyasa Değeri', value: formatVolume(c.marketCap) },
-          { label: '24s Hacim', value: formatVolume(c.volume) },
+          { label: tr('Piyasa Değeri'), value: formatVolume(c.marketCap) },
+          { label: tr('24s Hacim'), value: formatVolume(c.volume) },
           { label: 'ATH', value: formatPrice(c.ath) },
           { label: 'ATL', value: formatPrice(c.atl) },
-          { label: '7G Değişim', value: formatChange(c.change7d) },
+          { label: tr('7G Değişim'), value: formatChange(c.change7d) },
         ]}
         extra={onchain.data && (
-          <div className="card p-5 border-amber-500/20">
-            <h3 className="text-sm font-semibold text-white mb-4">⛓️ On-Chain & Balina Analizi</h3>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Hacim/MCap</div><div className="text-sm font-mono text-white">%{onchain.data.volumeToMcap}</div></div>
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Balina Aktivitesi</div><div className={`text-sm font-bold ${onchain.data.whaleActivity === 'YÜKSEK' ? 'text-red-400' : 'text-emerald-400'}`}>{onchain.data.whaleActivity}</div></div>
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Topluluk Skoru</div><div className="text-sm font-mono text-white">{onchain.data.communityScore}/100</div></div>
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Geliştirici</div><div className="text-sm font-mono text-white">{onchain.data.developerScore}/100</div></div>
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Dolaşım Arzı</div><div className="text-sm font-mono text-white">{onchain.data.circulatingSupply?.toLocaleString()}</div></div>
-              <div className="bg-surface rounded-lg p-3"><div className="text-[10px] text-gray-500">Yatırımcı Duygusu</div><div className="text-sm font-mono text-emerald-400">%{onchain.data.sentiment?.toFixed(0)} olumlu</div></div>
-            </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <StatCard label={tr('Hacim / Piyasa Değeri')} value={formatChange(onchain.data.volumeToMcap).replace('+', '')} />
+            <StatCard label={tr('Dolaşımdaki Arz')} value={formatNumber(onchain.data.circulatingSupply, 0)} />
+            <StatCard label={tr('Azami Arz')} value={formatNumber(onchain.data.maxSupply, 0)} />
+            <StatCard label={tr('CoinGecko Olumlu Oy')} value={onchain.data.sentiment == null ? '—' : `%${onchain.data.sentiment.toFixed(0)}`} />
           </div>
         )}
         description={c.description}
-        news={[...(c.news || []), ...(newsQuery.data || [])]}
+        news={newsQuery.data || []}
         newsLoading={newsQuery.loading}
       />
     );
@@ -129,28 +119,28 @@ export default function Detail() {
   // ─── Metal Detail ───
   if (type === 'metal' && metal.data) {
     const m = metal.data;
-    const chartColor = m.changePercent >= 0 ? '#fbbf24' : '#f87171';
+    const chartColor = (m.changePercent ?? 0) >= 0 ? '#fbbf24' : '#f87171';
     return (
       <DetailLayout
         backTo="/metaller"
-        backLabel="Değerli Metaller"
-        title={`${m.icon} ${m.name}`}
-        subtitle={`${m.nameEn} · ${m.unit} · ${m.symbol}`}
-        price={`$${m.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+        backLabel={tr('Değerli Metaller')}
+        title={`${m.icon} ${tr(m.name)}`}
+        subtitle={`${m.nameEn} · ${tr(m.unit)} · ${encodeURIComponent(m.symbol)}`}
+        price={formatPrice(m.price, 'USD', 2)}
         change={m.changePercent}
         chart={<PriceChart data={m.history} color={chartColor} height={350} currency="USD" />}
         stats={[
-          { label: 'Birim', value: m.unit },
-          ...(m.pricePerGramUsd ? [{ label: 'Gram (USD)', value: `$${m.pricePerGramUsd.toFixed(4)}` }] : []),
-          ...(m.pricePerGramTry ? [{ label: 'Gram (TL)', value: `${m.pricePerGramTry.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺` }] : []),
-          ...(m.pricePerOunceTry ? [{ label: 'Ons (TL)', value: `${m.pricePerOunceTry.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} ₺` }] : []),
-          { label: 'Gün İçi Yüksek', value: `$${m.high?.toFixed(2)}` },
-          { label: 'Gün İçi Düşük', value: `$${m.low?.toFixed(2)}` },
-          { label: '52H En Yüksek', value: `$${m.high52?.toFixed(2)}` },
-          { label: '52H En Düşük', value: `$${m.low52?.toFixed(2)}` },
-          { label: 'Hacim', value: formatVolume(m.volume) },
+          { label: tr('Birim'), value: tr(m.unit) },
+          ...(m.pricePerGramUsd ? [{ label: tr('Gram (USD)'), value: formatPrice(m.pricePerGramUsd) }] : []),
+          ...(m.pricePerGramTry ? [{ label: tr('Gram (TL)'), value: formatPrice(m.pricePerGramTry, 'TRY') }] : []),
+          ...(m.pricePerOunceTry ? [{ label: tr('Ons (TL)'), value: formatPrice(m.pricePerOunceTry, 'TRY') }] : []),
+          { label: tr('Gün İçi Yüksek'), value: formatPrice(m.high) },
+          { label: tr('Gün İçi Düşük'), value: formatPrice(m.low) },
+          { label: tr('52H En Yüksek'), value: formatPrice(m.high52) },
+          { label: tr('52H En Düşük'), value: formatPrice(m.low52) },
+          { label: tr('Hacim'), value: formatVolume(m.volume) },
         ]}
-        description={m.description}
+        description={tr(m.description)}
         news={newsQuery.data || []}
         newsLoading={newsQuery.loading}
       />
@@ -163,14 +153,14 @@ export default function Detail() {
     return (
       <DetailLayout
         backTo="/doviz"
-        backLabel="Döviz"
+        backLabel={tr('Döviz')}
         title={`${f.base}/${f.quote}`}
-        subtitle="Döviz Kuru"
-        price={f.history.length ? f.history[f.history.length - 1].price.toLocaleString('tr-TR', { maximumFractionDigits: 4 }) : '—'}
+        subtitle={tr('Avrupa Merkez Bankası günlük referans kuru')}
+        price={f.history.length ? formatNumber(f.history[f.history.length - 1].price, 4, 2) : '—'}
         chart={<PriceChart data={f.history} color="#34d399" height={350} currency={f.quote} />}
         stats={[
-          { label: 'Çift', value: `${f.base}/${f.quote}` },
-          { label: 'Veri Noktası', value: `${f.history.length} gün` },
+          { label: tr('Çift'), value: `${f.base}/${f.quote}` },
+          { label: tr('Veri Noktası'), value: String(f.history.length) },
         ]}
         news={newsQuery.data || []}
         newsLoading={newsQuery.loading}
@@ -178,10 +168,9 @@ export default function Detail() {
     );
   }
 
-  const error = stock.error || crypto.error || forex.error || metal.error;
-  if (error) return <ErrorBox message={error} />;
+  if (main?.error) return <ErrorBox message={main.error} onRetry={main.refresh} />;
 
-  return <ErrorBox message="Varlık bulunamadı." />;
+  return <ErrorBox message={tr('Varlık bulunamadı.')} />;
 }
 
 interface DetailLayoutProps {
@@ -191,11 +180,11 @@ interface DetailLayoutProps {
   subtitle: string;
   image?: string;
   price: string;
-  change?: number;
+  change?: number | null;
   chart: React.ReactNode;
   stats: { label: string; value: string }[];
   description?: string;
-  news: { title: string; source?: string; url: string; date: string; description?: string }[];
+  news: NewsItem[];
   newsLoading?: boolean;
   extra?: React.ReactNode;
 }
@@ -212,21 +201,21 @@ function DetailLayout({
       </Link>
 
       {/* Header */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         {image && <img src={image} alt={title} className="w-12 h-12 rounded-full" />}
         <div>
           <h2 className="text-2xl font-bold text-white">{title}</h2>
           <p className="text-sm text-gray-500">{subtitle}</p>
         </div>
         <div className="ml-auto text-right">
-          <div className="text-3xl font-mono font-bold text-white">{price}</div>
-          {change !== undefined && <ChangeBadge value={change} size="md" />}
+          <div className="text-2xl sm:text-3xl font-mono font-bold text-white">{price}</div>
+          {change != null && <ChangeBadge value={change} size="md" />}
         </div>
       </div>
 
       {/* Chart */}
       <div className="card p-4">
-        <h3 className="text-xs text-gray-500 uppercase tracking-wider mb-3">90 Günlük Fiyat Grafiği</h3>
+        <h3 className="text-xs text-gray-500 uppercase tracking-wider mb-3">{tr('90 Günlük Fiyat Grafiği')}</h3>
         {chart}
       </div>
 
@@ -242,24 +231,24 @@ function DetailLayout({
       {/* Description */}
       {description && (
         <div className="card">
-          <h3 className="text-xs text-gray-500 uppercase tracking-wider mb-2">Hakkında</h3>
-          <p className="text-sm text-gray-400 leading-relaxed" dangerouslySetInnerHTML={{ __html: description }} />
+          <h3 className="text-xs text-gray-500 uppercase tracking-wider mb-2">{tr('Hakkında')}</h3>
+          <p className="text-sm text-gray-400 leading-relaxed">{description}</p>
         </div>
       )}
 
       {/* News */}
       <section>
-        <h3 className="text-sm font-semibold text-white mb-3">İlgili Haberler</h3>
+        <h3 className="text-sm font-semibold text-white mb-3">{tr('İlgili Haberler')}</h3>
         {newsLoading ? (
-          <Loading text="Haberler yükleniyor..." />
+          <Loading text={tr('Haberler yükleniyor...')} />
         ) : news.length === 0 ? (
-          <div className="card text-center py-8 text-gray-500 text-sm">Bu varlık için haber bulunamadı.</div>
+          <div className="card text-center py-8 text-gray-500 text-sm">{tr('Bu varlık için haber bulunamadı.')}</div>
         ) : (
           <div className="space-y-2">
             {news.map((n, i) => (
               <button
                 key={i}
-                onClick={() => setSelectedNews(n as NewsItem)}
+                onClick={() => setSelectedNews(n)}
                 className="card-hover flex items-start gap-3 p-4 w-full text-left"
               >
                 <div className="flex-1">

@@ -1,6 +1,7 @@
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
 } from 'recharts';
+import { locale, tr } from '../lib/i18n';
 
 interface PriceChartProps {
   data: { time: number; price: number }[];
@@ -13,14 +14,14 @@ export default function PriceChart({ data, color = '#5c7cfa', height = 300, curr
   if (!data?.length) {
     return (
       <div className="flex items-center justify-center text-gray-500" style={{ height }}>
-        Grafik verisi yükleniyor...
+        {tr('Grafik verisi yok.')}
       </div>
     );
   }
 
   const formatted = data.map((d) => ({
     ...d,
-    label: new Date(d.time).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' }),
+    label: new Date(d.time).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }),
   }));
 
   const min = Math.min(...data.map((d) => d.price)) * 0.995;
@@ -61,7 +62,7 @@ export default function PriceChart({ data, color = '#5c7cfa', height = 300, curr
           }}
           labelStyle={{ color: '#9ca3af' }}
           formatter={(value: number) => [
-            value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }),
+            value.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 6 }),
             currency,
           ]}
         />

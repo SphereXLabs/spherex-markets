@@ -5,7 +5,7 @@ const BANKS = [
   mk('GARAN','Garanti BBVA','banka'), mk('AKBNK','Akbank','banka'), mk('ISCTR','İş Bankası (C)','banka'),
   mk('YKBNK','Yapı Kredi','banka'), mk('HALKB','Halkbank','banka'), mk('VAKBN','VakıfBank','banka'),
   mk('ALBRK','Albaraka Türk','banka'), mk('QNBTR','QNB Finansbank','banka'), mk('TSKB','TSKB','banka'),
-  mk('SKBNK','Şekerbank','banka'), mk('ICBCT','ICBC Turkey','banka'), mk('KLNMA','QNB Faktoring','finans'),
+  mk('SKBNK','Şekerbank','banka'), mk('ICBCT','ICBC Turkey','banka'), mk('KLNMA','Kalkınma ve Yatırım Bankası','banka'),
   mk('GARFA','Garanti Faktoring','finans'), mk('DENIZ','Denizbank','banka'),
 ];
 

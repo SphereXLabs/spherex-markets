@@ -1,16 +1,11 @@
 import {
-  ANALYSIS_ASSETS, ASSET_NEWS_MAP, analyzeTextSentiment,
+  ANALYSIS_ASSETS, ASSET_NEWS_MAP, analyzeTextSentiment, mentions,
   getSourceWeight, scoreToAction, calcConfidence, getTimeframe,
 } from './data/analysis.js';
 import { gatherCrowdIntelligence, getAssetCrowdScore } from './crowd-intelligence.js';
 
-async function gatherNewsSentiment(fetchNewsFromFeeds, TURKISH_NEWS_FEEDS, GLOBAL_NEWS_FEEDS) {
-  const feeds = [
-    ...TURKISH_NEWS_FEEDS.map((f) => ({ ...f, region: 'tr' })),
-    ...GLOBAL_NEWS_FEEDS.map((f) => ({ ...f, region: 'global' })),
-  ];
-  const news = await fetchNewsFromFeeds(feeds, 15);
-
+function gatherNewsSentiment(news) {
+  let trSum = 0, trWeight = 0;
   let globalSentiment = 0, geoRisk = 0, totalWeight = 0;
   const assetSentiments = {};
   const geoEvents = [];
@@ -22,6 +17,7 @@ async function gatherNewsSentiment(fetchNewsFromFeeds, TURKISH_NEWS_FEEDS, GLOBA
     const weight = getSourceWeight(item.source);
     globalSentiment += s.sentiment * weight;
     totalWeight += weight;
+    if (item.region === 'tr') { trSum += s.sentiment * weight; trWeight += weight; }
     geoRisk += s.geo * weight * 0.5;
 
     if (s.geo > 0) {
@@ -39,7 +35,7 @@ async function gatherNewsSentiment(fetchNewsFromFeeds, TURKISH_NEWS_FEEDS, GLOBA
     }
 
     for (const [assetId, keywords] of Object.entries(ASSET_NEWS_MAP)) {
-      if (keywords.some((k) => text.toLowerCase().includes(k))) {
+      if (keywords.some((k) => mentions(text, k))) {
         if (!assetSentiments[assetId]) assetSentiments[assetId] = { sum: 0, count: 0, weight: 0 };
         assetSentiments[assetId].sum += s.sentiment * weight;
         assetSentiments[assetId].weight += weight;
@@ -59,6 +55,7 @@ async function gatherNewsSentiment(fetchNewsFromFeeds, TURKISH_NEWS_FEEDS, GLOBA
   return {
     news,
     globalSentiment: Math.round(avgGlobal),
+    trSentiment: Math.round(trWeight ? trSum / trWeight : 0),
     geoRiskIndex: Math.round(avgGeoRisk),
     assetSentiments,
     geoEvents: geoEvents.slice(0, 8),
@@ -75,6 +72,10 @@ function calcMomentum(change24h, change7d) {
 }
 
 function calcMacroImpact(asset, macro) {
+  return Math.max(-80, rawMacroImpact(asset, macro));
+}
+
+function rawMacroImpact(asset, macro) {
   const vix = macro.vix || 0;
   const dxy = macro.dxyChange || 0;
   const oil = macro.oilChange || 0;
@@ -91,7 +92,7 @@ function calcMacroImpact(asset, macro) {
       if (asset.id === 'usd-try') return Math.min(80, dxy * 2 + (macro.geoRisk || 0) * 0.2);
       return dxy * 0.5;
     case 'bist':
-      return Math.min(80, bist * 3 - vix * 0.3 - (asset.id.includes('usd') ? 0 : 0));
+      return Math.min(80, bist * 3 - vix * 0.3);
     case 'banks':
       return Math.min(80, bist * 2 + (macro.trSentiment || 0) * 0.3);
     case 'savunma':
@@ -126,13 +127,13 @@ function buildReasons(asset, factors, action) {
   if (factors.geoImpact > 20 && asset.sector === 'savunma')
     reasons.push('🛡️ Artan jeopolitik gerilim savunma sektörünü destekliyor');
 
-  if (factors.expert > 15) reasons.push('🎓 Yüksek güvenilirlikli kaynaklar olumlu');
-  else if (factors.expert < -15) reasons.push('🎓 Uzman görüşleri temkinli');
+  if (factors.expert > 15) reasons.push('🎓 Yüksek ağırlıklı haber kaynakları olumlu');
+  else if (factors.expert < -15) reasons.push('🎓 Yüksek ağırlıklı haber kaynakları temkinli');
 
-  if (factors.crowd > 25) reasons.push(`👥 Küresel yatırımcılar yoğun alım yapıyor (skor: ${factors.crowd})`);
-  else if (factors.crowd < -25) reasons.push(`👥 Küresel yatırımcılar satış yönünde (skor: ${factors.crowd})`);
-  else if (factors.crowd > 10) reasons.push('👥 Platform verileri hafif alım eğilimi gösteriyor');
-  else if (factors.crowd < -10) reasons.push('👥 Platform verileri hafif satış eğilimi gösteriyor');
+  if (factors.crowd > 25) reasons.push(`👥 Fiyat ve hacim güçlü yükseliş yönünde (skor: ${factors.crowd})`);
+  else if (factors.crowd < -25) reasons.push(`👥 Fiyat ve hacim düşüş yönünde (skor: ${factors.crowd})`);
+  else if (factors.crowd > 10) reasons.push('👥 Piyasa verileri hafif yükseliş eğilimi gösteriyor');
+  else if (factors.crowd < -10) reasons.push('👥 Piyasa verileri hafif düşüş eğilimi gösteriyor');
 
   if (factors.crowdDivergence) reasons.push(`⚡ ${factors.crowdDivergence}`);
 
@@ -143,56 +144,56 @@ function buildReasons(asset, factors, action) {
 
 export async function runFullAnalysis(deps) {
   const {
-    fetchQuotesBatch, fetchYahooQuote, fetchJSON, fetchNewsFromFeeds,
-    TURKISH_NEWS_FEEDS, GLOBAL_NEWS_FEEDS, COINGECKO, getUsdTryRate,
-    BIST_STOCKS, ALL_METALS,
+    tryQuotes, cryptoMarkets, news, usdTry: loadUsdTry, usdTryChange, ...crowdDeps
   } = deps;
 
-  const symbols = ANALYSIS_ASSETS.map((a) => a.symbol);
-  const [quotes, newsData, cryptoData, usdTry, crowdData] = await Promise.all([
-    fetchQuotesBatch(symbols, 4),
-    gatherNewsSentiment(fetchNewsFromFeeds, TURKISH_NEWS_FEEDS, GLOBAL_NEWS_FEEDS),
-    fetchJSON(`${COINGECKO}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=5&sparkline=false&price_change_percentage=24h,7d`).catch(() => []),
-    getUsdTryRate(),
-    gatherCrowdIntelligence({ fetchJSON, fetchYahooQuote, fetchQuotesBatch, COINGECKO, BIST_STOCKS, ALL_METALS }),
+  const yahooAssets = ANALYSIS_ASSETS.filter((a) => !['crypto', 'forex'].includes(a.type));
+  const [quoteList, items, cryptoData, usdTry, fxChange, crowdData, [vixQ, dxyQ, oilQ, bistQ]] = await Promise.all([
+    tryQuotes(yahooAssets.map((a) => a.symbol)),
+    news().catch(() => []),
+    cryptoMarkets().catch(() => []),
+    loadUsdTry(),
+    usdTryChange().catch(() => null),
+    gatherCrowdIntelligence({ tryQuotes, ...crowdDeps }),
+    tryQuotes(['^VIX', 'DX-Y.NYB', 'CL=F', 'XU100.IS']),
   ]);
-
-  const vixQ = await fetchYahooQuote('^VIX').catch(() => null);
-  const dxyQ = await fetchYahooQuote('DX-Y.NYB').catch(() => null);
-  const oilQ = await fetchYahooQuote('CL=F').catch(() => null);
-  const bistQ = await fetchYahooQuote('XU100.IS').catch(() => null);
+  if (!quoteList.some(Boolean) && !cryptoData.length) throw new Error('Analiz için piyasa verisi yok');
+  const quotes = new Map(yahooAssets.map((a, i) => [a.symbol, quoteList[i]]));
+  const newsData = gatherNewsSentiment(items);
 
   const macro = {
-    vix: vixQ?.regularMarketPrice ?? 20,
+    vix: vixQ?.regularMarketPrice ?? null,
     vixChange: vixQ?.regularMarketChangePercent ?? 0,
     dxyChange: dxyQ?.regularMarketChangePercent ?? 0,
     oilChange: oilQ?.regularMarketChangePercent ?? 0,
     bistChange: bistQ?.regularMarketChangePercent ?? 0,
     geoRisk: newsData.geoRiskIndex,
     globalSentiment: newsData.globalSentiment,
-    trSentiment: newsData.globalSentiment,
+    trSentiment: newsData.trSentiment,
     usdTry,
   };
 
   const cryptoMap = {};
   (cryptoData || []).forEach((c) => { cryptoMap[c.id] = c; });
 
-  const recommendations = ANALYSIS_ASSETS.map((asset, i) => {
-    let change24h = 0, change7d = 0, price = 0;
+  const recommendations = ANALYSIS_ASSETS.flatMap((asset) => {
+    let change24h = 0, change7d = 0, price = null;
 
     if (asset.type === 'crypto') {
       const c = cryptoMap[asset.symbol];
       change24h = c?.price_change_percentage_24h ?? 0;
       change7d = c?.price_change_percentage_7d_in_currency ?? 0;
-      price = c?.current_price ?? 0;
+      price = c?.current_price ?? null;
     } else if (asset.id === 'usd-try') {
       price = usdTry;
-      change24h = 0;
+      change24h = fxChange ?? 0;
     } else {
-      const q = quotes[i];
+      const q = quotes.get(asset.symbol);
       change24h = q?.regularMarketChangePercent ?? 0;
-      price = q?.regularMarketPrice ?? 0;
+      price = q?.regularMarketPrice ?? null;
     }
+    // No price, no recommendation.
+    if (price == null) return [];
 
     const newsKey = asset.id.replace('-', '').includes('bist') ? 'bist'
       : asset.sector === 'banks' ? 'banks'
@@ -207,17 +208,17 @@ export async function runFullAnalysis(deps) {
     const macroScore = calcMacroImpact(asset, macro);
     const geoImpact = macro.geoRisk * (asset.sector === 'safe-haven' || asset.sector === 'savunma' ? 1 : -0.3);
     const expert = newsData.expertSignals
-      .filter((e) => ASSET_NEWS_MAP[asset.id]?.some((k) => e.title.toLowerCase().includes(k))
-        || ASSET_NEWS_MAP[asset.sector]?.some((k) => e.title.toLowerCase().includes(k)))
+      .filter((e) => ASSET_NEWS_MAP[asset.id]?.some((k) => mentions(e.title, k))
+        || ASSET_NEWS_MAP[asset.sector]?.some((k) => mentions(e.title, k)))
       .reduce((s, e) => s + e.sentiment * e.weight / 100, 0);
 
     const crowd = getAssetCrowdScore(asset.id, crowdData);
 
     // Uzman vs topluluk ayrışması
     let crowdDivergence = null;
-    if (expert > 15 && crowd < -20) crowdDivergence = 'Uzmanlar olumlu, yatırımcılar satıyor — dikkatli olun';
-    if (expert < -15 && crowd > 20) crowdDivergence = 'Uzmanlar temkinli, yatırımcılar alıyor — aşırı iyimserlik riski';
-    if (crowd > 40 && momentum < -10) crowdDivergence = 'Toplu alım ama fiyat düşüyor — tuzak riski';
+    if (expert > 15 && crowd < -20) crowdDivergence = 'Haberler olumlu ama piyasa düşüyor — dikkatli olun';
+    if (expert < -15 && crowd > 20) crowdDivergence = 'Haberler temkinli ama piyasa yükseliyor — aşırı iyimserlik riski';
+    if (crowd > 40 && momentum < -10) crowdDivergence = 'İlgi yüksek ama fiyat düşüyor — tuzak riski';
 
     const factors = {
       momentum: Math.round(momentum),
@@ -246,7 +247,7 @@ export async function runFullAnalysis(deps) {
     const confidence = calcConfidence(factors);
     const timeframe = getTimeframe(composite, Math.abs(change24h));
 
-    return {
+    return [{
       id: asset.id,
       name: asset.name,
       type: asset.type,
@@ -266,7 +267,7 @@ export async function runFullAnalysis(deps) {
         : asset.type === 'crypto' ? `/detay/crypto/${asset.symbol}`
         : asset.type === 'forex' ? `/detay/forex/USD-TRY`
         : `/detay/stock/${asset.symbol}`,
-    };
+    }];
   });
 
   recommendations.sort((a, b) => Math.abs(b.score) * b.confidence - Math.abs(a.score) * a.confidence);
@@ -276,7 +277,7 @@ export async function runFullAnalysis(deps) {
 
   return {
     generatedAt: new Date().toISOString(),
-    disclaimer: 'Bu analizler matematiksel model, haber taraması ve küresel yatırım platformu verilerine dayanır. Yatırım tavsiyesi değildir. Kar garantisi verilmez.',
+    disclaimer: 'Bu skorlar anahtar kelime taraması ve fiyat/hacim verilerine dayanan basit bir modeldir; doğruluğu geçmiş verilerle sınanmamıştır. Yatırım tavsiyesi değildir. Kar garantisi verilmez.',
     summary: {
       marketMood: newsData.globalSentiment > 15 ? 'İYİMSER' : newsData.globalSentiment < -15 ? 'KÖTÜMSER' : 'NÖTR',
       marketMoodScore: newsData.globalSentiment,
@@ -287,7 +288,7 @@ export async function runFullAnalysis(deps) {
       geoRiskIndex: newsData.geoRiskIndex,
       geoRiskLevel: newsData.geoRiskIndex > 60 ? 'YÜKSEK' : newsData.geoRiskIndex > 30 ? 'ORTA' : 'DÜŞÜK',
       vix: macro.vix,
-      vixLabel: macro.vix > 25 ? 'Yüksek Korku' : macro.vix > 18 ? 'Normal' : 'Düşük Volatilite',
+      vixLabel: macro.vix == null ? 'Veri yok' : macro.vix > 25 ? 'Yüksek Korku' : macro.vix > 18 ? 'Normal' : 'Düşük Volatilite',
       strongBuys: recommendations.filter((r) => r.action === 'GÜÇLÜ AL' || r.action === 'AL').length,
       strongSells: recommendations.filter((r) => r.action === 'GÜÇLÜ SAT' || r.action === 'SAT').length,
       bestOpportunity: recommendations[0]?.name || '—',
@@ -319,13 +320,13 @@ function analyzePoliticalClimate(newsData) {
   const themes = { savaş: 0, seçim: 0, yaptırım: 0, diplomasi: 0 };
 
   for (const e of events) {
-    const t = `${e.title}`.toLowerCase();
-    militaryTension += t.match(/askeri|military|füze|missile|savaş|war/g)?.length || 0;
-    politicalRisk += t.match(/seçim|election|coup|darbe|protest/g)?.length || 0;
-    if (t.includes('savaş') || t.includes('war')) themes.savaş++;
-    if (t.includes('seçim') || t.includes('election')) themes.seçim++;
-    if (t.includes('yaptırım') || t.includes('sanction')) themes.yaptırım++;
-    if (t.includes('anlaşma') || t.includes('deal') || t.includes('peace')) themes.diplomasi++;
+    const t = e.title;
+    militaryTension += ['askeri', 'military', 'füze', 'missile', 'savaş', 'war'].filter((k) => mentions(t, k)).length;
+    politicalRisk += ['seçim', 'election', 'coup', 'darbe', 'protest'].filter((k) => mentions(t, k)).length;
+    if (mentions(t, 'savaş') || mentions(t, 'war')) themes.savaş++;
+    if (mentions(t, 'seçim') || mentions(t, 'election')) themes.seçim++;
+    if (mentions(t, 'yaptırım') || mentions(t, 'sanction')) themes.yaptırım++;
+    if (mentions(t, 'anlaşma') || mentions(t, 'deal') || mentions(t, 'peace')) themes.diplomasi++;
   }
 
   const stabilityScore = Math.max(0, Math.min(100, 70 - militaryTension * 8 - politicalRisk * 6 + themes.diplomasi * 5));

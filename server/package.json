@@ -1,6 +1,6 @@
 {
   "name": "spherex-markets-server",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "SphereX Markets API — Express market data, news, portfolio & TR macro endpoints",
   "type": "module",
   "license": "MIT",
@@ -9,14 +9,15 @@
   "scripts": {
     "dev": "node --watch index.js",
     "start": "node index.js",
-    "test": "node --test --test-timeout=120000 test/api.test.js"
+    "test": "node --test --test-timeout=30000 test/*.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "dependencies": {
-    "cors": "^2.8.5",
-    "express": "^4.21.2",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "node-cache": "^5.1.2",
     "rss-parser": "^3.13.0",
     "yahoo-finance2": "^2.13.3"

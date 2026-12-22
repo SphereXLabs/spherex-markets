@@ -1,136 +1,112 @@
-import { enableDemoMode, isDemoMode } from './demo/mode';
-import { resolveDemoDelete, resolveDemoGet, resolveDemoPost } from './demo/resolve';
+import { BROWSER_MODE } from './lib/mode';
+import { tr } from './lib/i18n';
+import { reportServed } from './lib/freshness';
 
-export { isDemoMode, subscribeDemoMode } from './demo/mode';
+// Analysis can legitimately take a while on a cold cache.
+const TIMEOUT_MS = 45_000;
 
-const API = '/api';
-const BACKEND_TIMEOUT_MS = 4500;
-
-async function backendFetch(endpoint: string, init?: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), BACKEND_TIMEOUT_MS);
-  try {
-    return await fetch(`${API}${endpoint}`, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
+async function request<T>(method: 'GET' | 'POST' | 'DELETE', endpoint: string, body?: unknown): Promise<T> {
+  if (BROWSER_MODE) {
+    const { resolve } = await import('./browser/resolve');
+    return resolve(method, endpoint, body) as Promise<T>;
   }
-}
-
-async function postAPI<T>(endpoint: string, body?: unknown): Promise<T> {
-  if (isDemoMode()) return resolveDemoPost(endpoint, body) as Promise<T>;
+  let res: Response;
   try {
-    const res = await backendFetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
+    res = await fetch(`/api${endpoint}`, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`API hatası: ${res.status}`);
-    return res.json();
-  } catch {
-    enableDemoMode();
-    return resolveDemoPost(endpoint, body) as Promise<T>;
+  } catch (e) {
+    throw new Error(e instanceof DOMException && e.name === 'TimeoutError'
+      ? tr('Sunucu zamanında yanıt vermedi')
+      : tr('Sunucuya bağlanılamadı'));
   }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data === null) {
+    throw new Error(data?.error ? tr(data.error) : `${tr('Sunucu hatası')} (${res.status})`);
+  }
+  if (method === 'GET') reportServed(endpoint, res.headers.get('X-SphereX-Data') === 'stale');
+  return data as T;
 }
 
-async function deleteAPI<T>(endpoint: string): Promise<T> {
-  if (isDemoMode()) return resolveDemoDelete(endpoint) as Promise<T>;
-  try {
-    const res = await backendFetch(endpoint, { method: 'DELETE' });
-    if (!res.ok) throw new Error(`API hatası: ${res.status}`);
-    return res.json();
-  } catch {
-    enableDemoMode();
-    return resolveDemoDelete(endpoint) as Promise<T>;
-  }
-}
+const get = <T>(endpoint: string) => request<T>('GET', endpoint);
+const post = <T>(endpoint: string, body?: unknown) => request<T>('POST', endpoint, body);
+const del = <T>(endpoint: string) => request<T>('DELETE', endpoint);
+const e = encodeURIComponent;
 
-export async function fetchAPI<T>(endpoint: string): Promise<T> {
-  if (isDemoMode()) return resolveDemoGet(endpoint) as Promise<T>;
-  try {
-    const res = await backendFetch(endpoint);
-    if (!res.ok) throw new Error(`API hatası: ${res.status}`);
-    return res.json();
-  } catch {
-    enableDemoMode();
-    return resolveDemoGet(endpoint) as Promise<T>;
-  }
-}
+const query = (params: Record<string, string | number | undefined>) => {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+};
+
+export interface Account { username: string | null }
 
 export const api = {
+  auth: {
+    me: () => get<Account>('/auth/me'),
+    login: (username: string, password: string) => post<Account>('/auth/login', { username, password }),
+    register: (username: string, password: string) => post<Account>('/auth/register', { username, password }),
+    logout: () => post<Account>('/auth/logout'),
+    remove: (password: string) => post<Account>('/auth/delete', { password }),
+  },
   crypto: {
-    markets: () => fetchAPI<CryptoMarket[]>('/crypto/markets'),
-    detail: (id: string) => fetchAPI<CryptoDetail>(`/crypto/${id}`),
-    global: () => fetchAPI<CryptoGlobal>('/crypto/global'),
+    markets: () => get<CryptoMarket[]>('/crypto/markets'),
+    detail: (id: string) => get<CryptoDetail>(`/crypto/${e(id)}`),
+    global: () => get<CryptoGlobal>('/crypto/global'),
+    onchain: (id: string) => get<OnchainData>(`/crypto/onchain/${e(id)}`),
   },
   stocks: {
-    list: (market?: string) => fetchAPI<Stock[]>(`/stocks${market ? `?market=${market}` : ''}`),
-    detail: (symbol: string) => fetchAPI<StockDetail>(`/stocks/${symbol}`),
+    list: (market?: 'BIST' | 'global') => get<Stock[]>(`/stocks${query({ market })}`),
+    detail: (symbol: string) => get<StockDetail>(`/stocks/${e(symbol)}`),
   },
-  bist: (sector?: string) => fetchAPI<BistData>(`/bist${sector ? `?sector=${sector}` : ''}`),
-  banks: () => fetchAPI<BanksData>('/banks'),
+  bist: (sector?: string) => get<BistData>(`/bist${query({ sector })}`),
+  bistAll: (page = 1, limit = 50, sector?: string) => get<BistAllData>(`/bist/all${query({ page, limit, sector })}`),
+  heatmap: () => get<HeatmapData>('/bist/heatmap'),
+  banks: () => get<BanksData>('/banks'),
   forex: {
-    rates: () => fetchAPI<ForexRate[]>('/forex'),
-    history: (base: string, quote: string) =>
-      fetchAPI<ForexHistory>(`/forex/${base}/${quote}/history`),
+    rates: () => get<ForexRate[]>('/forex'),
+    history: (base: string, quote: string) => get<ForexHistory>(`/forex/${e(base)}/${e(quote)}/history`),
   },
   metals: {
-    list: (category?: string) =>
-      fetchAPI<MetalsData>(`/metals${category ? `?category=${category}` : ''}`),
-    detail: (id: string) => fetchAPI<MetalDetail>(`/metals/${id}`),
+    list: (category?: string) => get<MetalsData>(`/metals${query({ category })}`),
+    detail: (id: string) => get<MetalDetail>(`/metals/${e(id)}`),
   },
-  analysis: () => fetchAPI<AnalysisData>('/analysis'),
+  analysis: () => get<AnalysisData>('/analysis'),
+  divergence: () => get<DivergenceData>('/divergence'),
+  report: { daily: () => get<DailyReport>('/report/daily') },
+  signals: {
+    history: () => get<SignalSnapshot[]>('/signals/history'),
+    snapshot: () => post<SignalSnapshot>('/signals/snapshot'),
+  },
   alerts: {
-    list: () => fetchAPI<Alert[]>('/alerts'),
-    create: (data: Partial<Alert>) => postAPI<Alert>('/alerts', data),
-    remove: (id: string) => deleteAPI<{ ok: boolean }>(`/alerts/${id}`),
-    check: () => fetchAPI<AlertCheckResult>('/alerts/check'),
+    list: () => get<Alert[]>('/alerts'),
+    create: (data: Pick<Alert, 'name' | 'type' | 'symbol' | 'condition' | 'target'>) => post<Alert>('/alerts', data),
+    remove: (id: string) => del<{ ok: boolean }>(`/alerts/${e(id)}`),
+    check: () => post<AlertCheckResult>('/alerts/check'),
   },
   watchlist: {
-    list: () => fetchAPI<WatchlistItem[]>('/watchlist'),
-    add: (data: Partial<WatchlistItem>) => postAPI<WatchlistItem[]>('/watchlist', data),
-    remove: (id: string) => deleteAPI<WatchlistItem[]>(`/watchlist/${id}`),
-    prices: () => fetchAPI<WatchlistPrice[]>('/watchlist/prices'),
+    add: (data: Pick<WatchlistItem, 'name' | 'type' | 'symbol'>) => post<WatchlistItem[]>('/watchlist', data),
+    remove: (id: string) => del<WatchlistItem[]>(`/watchlist/${e(id)}`),
+    prices: () => get<WatchlistPrice[]>('/watchlist/prices'),
   },
-  calendar: () => fetchAPI<CalendarEvent[]>('/calendar'),
-  signals: {
-    history: () => fetchAPI<SignalSnapshot[]>('/signals/history'),
-    snapshot: () => postAPI<SignalSnapshot>('/signals/snapshot'),
-  },
-  divergence: () => fetchAPI<DivergenceData>('/divergence'),
-  risk: {
-    analyze: (items: PortfolioItem[]) => postAPI<RiskResult>('/risk/analyze', { items }),
-  },
-  scenario: (data: ScenarioRequest) => postAPI<ScenarioResult>('/scenario', data),
-  bistAll: (page = 1, limit = 50, sector?: string) => {
-    const params = new URLSearchParams({ page: String(page), limit: String(limit) });
-    if (sector) params.set('sector', sector);
-    return fetchAPI<BistAllData>(`/bist/all?${params}`);
-  },
-  heatmap: () => fetchAPI<HeatmapData>('/bist/heatmap'),
-  tefas: () => fetchAPI<TefasFund[]>('/tefas'),
-  cryptoOnchain: (id: string) => fetchAPI<OnchainData>(`/crypto/onchain/${id}`),
-  macroTurkey: () => fetchAPI<MacroTurkeyData>('/macro/turkey'),
-  compare: (assets: string[]) => fetchAPI<CompareAsset[]>(`/compare?assets=${assets.join(',')}`),
-  report: {
-    daily: () => fetchAPI<DailyReport>('/report/daily'),
-  },
-  economic: () => fetchAPI<EconomicIndicator[]>('/economic'),
-  news: (opts?: { q?: string; region?: 'all' | 'tr' | 'global' }) => {
-    const params = new URLSearchParams();
-    if (opts?.q) params.set('q', opts.q);
-    if (opts?.region) params.set('region', opts.region);
-    const qs = params.toString();
-    return fetchAPI<NewsItem[]>(`/news${qs ? `?${qs}` : ''}`);
-  },
-  newsTurkey: (q?: string) =>
-    fetchAPI<NewsItem[]>(`/news/turkey${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  search: (q: string) => fetchAPI<SearchResult[]>(`/search?q=${encodeURIComponent(q)}`),
   portfolio: {
-    get: (id: string) => fetchAPI<Portfolio>(`/portfolio/${id}`),
-    save: (id: string, data: Partial<Portfolio>) =>
-      postAPI<Portfolio>(`/portfolio/${id}`, data),
-    value: (id: string) => fetchAPI<PortfolioValue>(`/portfolio/${id}/value`),
+    get: () => get<Portfolio>('/portfolio'),
+    save: (items: PortfolioItem[]) => post<Portfolio>('/portfolio', { items }),
+    value: () => get<PortfolioValue>('/portfolio/value'),
   },
+  risk: { analyze: (items: PortfolioItem[]) => post<RiskResult>('/risk/analyze', { items }) },
+  scenario: (data: ScenarioRequest) => post<ScenarioResult>('/scenario', data),
+  calendar: () => get<CalendarEvent[]>('/calendar'),
+  tefas: () => get<TefasFund[]>('/tefas'),
+  macroTurkey: () => get<MacroTurkeyData>('/macro/turkey'),
+  economic: () => get<EconomicIndicator[]>('/economic'),
+  compare: (assets: string[]) => get<CompareAsset[]>(`/compare${query({ assets: assets.join(',') })}`),
+  news: (opts: { q?: string; region?: 'all' | 'tr' | 'global' } = {}) => get<NewsItem[]>(`/news${query(opts)}`),
+  search: (q: string) => get<SearchResult[]>(`/search${query({ q })}`),
 };
 
 export interface CryptoMarket {
@@ -139,9 +115,9 @@ export interface CryptoMarket {
   name: string;
   image: string;
   current_price: number;
-  market_cap: number;
-  total_volume: number;
-  price_change_percentage_24h: number;
+  market_cap: number | null;
+  total_volume: number | null;
+  price_change_percentage_24h: number | null;
   price_change_percentage_7d_in_currency?: number;
   sparkline_in_7d?: { price: number[] };
 }
@@ -152,22 +128,21 @@ export interface CryptoDetail {
   symbol: string;
   image: string;
   description: string;
-  marketCap: number;
-  volume: number;
-  price: number;
-  change24h: number;
-  change7d: number;
-  ath: number;
-  atl: number;
+  marketCap: number | null;
+  volume: number | null;
+  price: number | null;
+  change24h: number | null;
+  change7d: number | null;
+  ath: number | null;
+  atl: number | null;
   history: { time: number; price: number }[];
-  news: { title: string; source: string; url: string; date: string }[];
 }
 
 export interface CryptoGlobal {
   total_market_cap: { usd: number };
   total_volume: { usd: number };
   market_cap_percentage: { btc: number; eth: number };
-  market_cap_change_percentage_24h_usd: number;
+  market_cap_change_percentage_24h_usd?: number;
 }
 
 export interface Stock {
@@ -176,23 +151,23 @@ export interface Stock {
   market: string;
   sector?: string | null;
   type?: string | null;
-  price: number;
-  change: number;
-  changePercent: number;
-  volume: number;
-  marketCap: number;
+  price: number | null;
+  change: number | null;
+  changePercent: number | null;
+  volume: number | null;
+  marketCap: number | null;
   currency: string;
-  high: number;
-  low: number;
+  high: number | null;
+  low: number | null;
 }
 
 export interface BistIndex {
   symbol: string;
   name: string;
   description: string;
-  price: number;
-  change: number;
-  changePercent: number;
+  price: number | null;
+  change: number | null;
+  changePercent: number | null;
   currency: string;
 }
 
@@ -220,8 +195,8 @@ export interface BanksData {
 }
 
 export interface StockDetail extends Stock {
-  high52: number;
-  low52: number;
+  high52: number | null;
+  low52: number | null;
   pe: number | null;
   sector?: string | null;
   type?: string | null;
@@ -232,9 +207,8 @@ export interface ForexRate {
   base: string;
   quote: string;
   name: string;
-  rate: number;
-  change?: number;
-  date: string;
+  rate: number | null;
+  date: string | null;
 }
 
 export interface ForexHistory {
@@ -252,12 +226,12 @@ export interface Metal {
   unit: string;
   icon: string;
   description: string;
-  price: number;
-  change: number;
-  changePercent: number;
-  high: number;
-  low: number;
-  volume: number;
+  price: number | null;
+  change: number | null;
+  changePercent: number | null;
+  high: number | null;
+  low: number | null;
+  volume: number | null;
   currency: string;
   pricePerGramUsd?: number;
   pricePerGramTry?: number;
@@ -266,9 +240,9 @@ export interface Metal {
 
 export interface MetalDetail extends Metal {
   history: { time: number; price: number; volume: number }[];
-  high52: number;
-  low52: number;
-  previousClose: number;
+  high52: number | null;
+  low52: number | null;
+  previousClose: number | null;
 }
 
 export interface MetalCategory {
@@ -281,7 +255,7 @@ export interface MetalCategory {
 export interface MetalsData {
   metals: Metal[];
   categories: MetalCategory[];
-  usdTry: number;
+  usdTry: number | null;
   totalMetals: number;
 }
 
@@ -289,9 +263,9 @@ export interface EconomicIndicator {
   id: string;
   name: string;
   type: string;
-  price: number;
-  change: number;
-  changePercent: number;
+  price: number | null;
+  change: number | null;
+  changePercent: number | null;
   currency: string;
 }
 
@@ -301,7 +275,7 @@ export interface NewsItem {
   description: string;
   url: string;
   source: string;
-  date: string;
+  date: string | null;
   image?: string | null;
   category?: string;
   region?: 'tr' | 'global';
@@ -316,7 +290,7 @@ export interface SearchResult {
 }
 
 export interface PortfolioItem {
-  type: 'stock' | 'crypto';
+  type: 'stock' | 'crypto' | 'metal';
   symbol: string;
   name: string;
   amount: number;
@@ -324,18 +298,23 @@ export interface PortfolioItem {
 }
 
 export interface Portfolio {
-  id: string;
-  name: string;
   items: PortfolioItem[];
 }
 
+export type DisplayCurrency = 'TRY' | 'USD';
+
 export interface PortfolioValue {
-  total: number;
+  total: Record<DisplayCurrency, number>;
+  cost: Record<DisplayCurrency, number>;
+  /** Holdings left out of the totals because no price was available. */
+  unpriced: number;
+  /** currentPrice, value and profit are in the holding's own currency. */
   items: (PortfolioItem & {
-    currentPrice: number;
-    value: number;
-    profit: number;
-    profitPercent: number;
+    currency: string;
+    currentPrice: number | null;
+    value: number | null;
+    profit: number | null;
+    profitPercent: number | null;
   })[];
 }
 
@@ -372,7 +351,7 @@ export interface CrowdIntelligence {
   crowdConsensus: number;
   crowdLabel: string;
   fearGreed: {
-    value: number;
+    value: number | null;
     label: string;
     score: number;
     trend: number;
@@ -385,7 +364,7 @@ export interface CrowdIntelligence {
   bistCrowd: { symbol: string; name: string; sector: string; change24h: number; crowdScore: number; signal: string; platform: string }[];
   globalStockCrowd: { symbol: string; name: string; change24h: number; crowdScore: number; signal: string; platform: string }[];
   metalsCrowd: { id: string; name: string; change24h: number; crowdScore: number; signal: string; platform: string }[];
-  platformSignals: { id: string; name: string; type: string; weight: number; users: string; score: number; signal: string; activity: string }[];
+  platformSignals: { id: string; name: string; type: string; desc: string; score: number; signal: string; activity: string }[];
   divergences: { type: string; title: string; desc: string; severity: string }[];
   stats: { platformsScanned: number; cryptoAssetsTracked: number; bistStocksTracked: number; globalStocksTracked: number; metalsTracked: number; trendingCount: number };
   cryptoGlobal: { marketCapChange24h: number; btcDominance: number; totalVolume: number };
@@ -399,11 +378,11 @@ export interface AnalysisData {
     marketMoodScore: number;
     crowdConsensus?: number;
     crowdLabel?: string;
-    fearGreedValue?: number;
+    fearGreedValue?: number | null;
     fearGreedLabel?: string;
     geoRiskIndex: number;
     geoRiskLevel: string;
-    vix: number;
+    vix: number | null;
     vixLabel: string;
     strongBuys: number;
     strongSells: number;
@@ -415,7 +394,7 @@ export interface AnalysisData {
     economicHealth: number;
     politicalStability: number;
     crowdConsensus?: number;
-    fearGreed?: number;
+    fearGreed?: number | null;
     shortTermOutlook: string;
   };
   politicalMilitary: {
@@ -431,7 +410,7 @@ export interface AnalysisData {
     score: number;
     label: string;
     outlook: string;
-    factors: { name: string; value: number; impact: string }[];
+    factors: { name: string; value: number | null; impact: string }[];
   };
   crowdIntelligence?: CrowdIntelligence;
   expertSignals: { title: string; source: string; sentiment: number; weight: number; date: string }[];
@@ -439,7 +418,7 @@ export interface AnalysisData {
   recommendations: AnalysisRecommendation[];
   topBuys: AnalysisRecommendation[];
   topSells: AnalysisRecommendation[];
-  macro: Record<string, number>;
+  macro: Record<string, number | null>;
 }
 
 export interface Alert {
@@ -447,7 +426,6 @@ export interface Alert {
   name: string;
   type: 'stock' | 'crypto' | 'forex' | 'metal';
   symbol: string;
-  yahooSymbol?: string;
   condition: 'above' | 'below';
   target: number;
   triggered: boolean;
@@ -464,25 +442,29 @@ export interface AlertCheckResult {
 export interface WatchlistItem {
   id: string;
   name: string;
-  type: 'stock' | 'crypto';
+  type: 'stock' | 'crypto' | 'metal' | 'forex';
   symbol: string;
   addedAt: string;
 }
 
 export interface WatchlistPrice extends WatchlistItem {
-  price: number;
-  change: number;
+  price: number | null;
+  change: number | null;
+  currency: string;
 }
 
 export interface CalendarEvent {
   id: string;
   date: string;
-  time?: string;
   title: string;
   country: string;
   impact: 'high' | 'medium' | 'low';
   category: string;
-  description?: string;
+  source: string;
+  /** The usual publication day, not a confirmed date. */
+  estimated?: boolean;
+  forecast?: string | null;
+  previous?: string | null;
 }
 
 export interface SignalSnapshot {
@@ -555,49 +537,46 @@ export interface TefasFund {
   code: string;
   name: string;
   type: string;
-  return1m: number;
-  return3m: number;
-  return1y: number;
-  price: number;
+  return1m: number | null;
+  return3m: number | null;
+  return1y: number | null;
 }
 
 export interface OnchainData {
   id: string;
   name: string;
-  marketCap: number;
-  volume24h: number;
-  volumeToMcap: string;
-  ath: number;
-  atl: number;
-  circulatingSupply: number;
-  whaleActivity: string;
-  communityScore: number;
-  developerScore: number;
-  sentiment: number;
+  marketCap: number | null;
+  volume24h: number | null;
+  volumeToMcap: number | null;
+  circulatingSupply: number | null;
+  maxSupply: number | null;
+  sentiment: number | null;
 }
 
 export interface MacroIndicator {
   id: string;
   name: string;
-  value: string | number;
+  value: number;
+  unit: string;
+  change: number | null;
   period: string;
-  change?: string | number;
-  unit?: string;
   source: string;
-  trend?: 'up' | 'down' | 'stable';
+  /** Typed in by hand, no longer updated. */
+  archived?: boolean;
 }
 
 export interface MacroTurkeyData {
   indicators: MacroIndicator[];
-  analysis: { summary: string; risks: string[]; outlook: string };
+  analysis: { score: number | null; summary: string; risks: string[]; outlook: string };
 }
 
 export interface CompareAsset {
   id: string;
   type: string;
   name: string;
-  price: number;
-  change24h: number;
+  price: number | null;
+  change24h: number | null;
+  currency: string;
   history: { time: number; price: number }[];
 }
 
@@ -612,10 +591,10 @@ export interface DailyReport {
 
 export interface LiveStreamData {
   time: string;
-  btc: { price: number; change: number };
-  usdTry: number;
-  bist100: { price: number; change: number };
-  gold: { price: number; change: number };
-  sourcesOk?: number;
-  sourcesTotal?: number;
+  btc: { price: number | null; change: number | null };
+  usdTry: number | null;
+  bist100: { price: number | null; change: number | null };
+  gold: { price: number | null; change: number | null };
+  sourcesOk: number;
+  sourcesTotal: number;
 }

@@ -1,28 +1,34 @@
 import {
-  CROWD_PLATFORMS, ASSET_CROWD_MAP,
+  CROWD_PLATFORMS,
   fearGreedToScore, fearGreedLabel, volumeSurgeScore,
 } from './data/crowd-sources.js';
 
+/** Price move amplified by unusual volume (against the 3-month average, when known). */
+function crowdScoreOf(quote, changeWeight, volumeWeight) {
+  const change = quote?.regularMarketChangePercent ?? 0;
+  const surge = volumeSurgeScore(quote?.regularMarketVolume, quote?.averageDailyVolume3Month);
+  return Math.round(change * changeWeight + surge * volumeWeight * Math.sign(change));
+}
+
 export async function gatherCrowdIntelligence(deps) {
-  const { fetchJSON, fetchYahooQuote, fetchQuotesBatch, COINGECKO, BIST_STOCKS, ALL_METALS } = deps;
+  const { fetchJSON, tryQuotes, cryptoGlobal: loadCryptoGlobal, COINGECKO, BIST_STOCKS, ALL_METALS } = deps;
 
   const results = await Promise.allSettled([
     fetchJSON('https://api.alternative.me/fng/?limit=14'),
     fetchJSON(`${COINGECKO}/search/trending`),
     fetchJSON(`${COINGECKO}/coins/markets?vs_currency=usd&order=volume_desc&per_page=30&sparkline=false&price_change_percentage=1h,24h,7d`),
-    fetchJSON(`${COINGECKO}/global`),
-    fetchJSON(`${COINGECKO}/coins/top_gainers_losers?vs_currency=usd&duration=24h&top_coins=15`),
+    loadCryptoGlobal(),
   ]);
 
   const fearGreed = results[0].status === 'fulfilled' ? results[0].value : null;
   const trending = results[1].status === 'fulfilled' ? results[1].value : null;
   const cryptoVolume = results[2].status === 'fulfilled' ? results[2].value : [];
-  const cryptoGlobal = results[3].status === 'fulfilled' ? results[3].value?.data : null;
-  const gainersLosers = results[4].status === 'fulfilled' ? results[4].value : null;
+  const cryptoGlobal = results[3].status === 'fulfilled' ? results[3].value : null;
 
   const fgCurrent = fearGreed?.data?.[0];
+  const fgValue = fgCurrent ? parseInt(fgCurrent.value, 10) : null;
   const fgHistory = fearGreed?.data || [];
-  const fgScore = fearGreedToScore(parseInt(fgCurrent?.value || 50));
+  const fgScore = fgValue == null ? 0 : fearGreedToScore(fgValue);
   const fgTrend = fgHistory.length >= 2
     ? parseInt(fgHistory[0].value) - parseInt(fgHistory[fgHistory.length - 1].value)
     : 0;
@@ -49,86 +55,73 @@ export async function gatherCrowdIntelligence(deps) {
     volume: c.total_volume,
     volumeToMcap: c.market_cap ? (c.total_volume / c.market_cap * 100).toFixed(1) : 0,
     platform: 'CoinGecko',
-    signal: c.price_change_percentage_24h > 5 ? 'YOĞUN ALIM' : c.price_change_percentage_24h < -5 ? 'YOĞUN SATIŞ' : 'NÖTR',
+    signal: c.price_change_percentage_24h > 5 ? 'YÜKSELİŞ' : c.price_change_percentage_24h < -5 ? 'DÜŞÜŞ' : 'NÖTR',
   }));
 
-  const topGainers = (gainersLosers?.top_gainers || []).slice(0, 8).map((c) => ({
-    name: c.name, symbol: c.symbol, change: c.usd_24h_change, platform: 'CoinGecko',
-  }));
-  const topLosers = (gainersLosers?.top_losers || []).slice(0, 8).map((c) => ({
-    name: c.name, symbol: c.symbol, change: c.usd_24h_change, platform: 'CoinGecko',
-  }));
+  const topOf = (dir) => [...(cryptoVolume || [])]
+    .filter((c) => Number.isFinite(c.price_change_percentage_24h) && c.price_change_percentage_24h * dir > 0)
+    .sort((a, b) => dir * (b.price_change_percentage_24h - a.price_change_percentage_24h))
+    .slice(0, 8)
+    .map((c) => ({ name: c.name, symbol: c.symbol, change: c.price_change_percentage_24h, platform: 'CoinGecko' }));
 
-  // BIST crowd - volume analysis
-  let bistCrowd = [];
-  try {
-    const bistSymbols = BIST_STOCKS.slice(0, 25).map((s) => s.symbol);
-    const bistQuotes = await fetchQuotesBatch(bistSymbols, 5);
-    bistCrowd = BIST_STOCKS.slice(0, 25).map((s, i) => {
-      const q = bistQuotes[i];
-      const vol = q?.regularMarketVolume ?? 0;
-      const change = q?.regularMarketChangePercent ?? 0;
-      const avgVol = vol * 0.7;
-      const volScore = volumeSurgeScore(vol, avgVol);
-      const crowdScore = Math.round(change * 2 + volScore * 0.5);
-      return {
-        symbol: s.symbol,
-        name: s.name,
-        sector: s.sector,
-        price: q?.regularMarketPrice ?? 0,
-        change24h: change,
-        volume: vol,
-        crowdScore,
-        signal: crowdScore > 20 ? 'TOPLU ALIM' : crowdScore < -20 ? 'TOPLU SATIŞ' : 'NÖTR',
-        platform: 'BIST',
-      };
-    }).sort((a, b) => b.crowdScore - a.crowdScore);
-  } catch { /* skip */ }
+  const bistStocks = BIST_STOCKS.slice(0, 25);
+  // Assets scored individually by the analysis engine must always be covered.
+  for (const symbol of ['THYAO.IS', 'ASELS.IS', 'TUPRS.IS', 'GARAN.IS', 'AKBNK.IS']) {
+    if (!bistStocks.some((s) => s.symbol === symbol)) {
+      bistStocks.push(BIST_STOCKS.find((s) => s.symbol === symbol));
+    }
+  }
+  const globalSymbols = ['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META', 'GOOGL', 'AMD', 'COIN', 'MSTR'];
+  const [bistQuotes, globalQuotes, metalQuotes, [sp500Q, oilQ]] = await Promise.all([
+    tryQuotes(bistStocks.map((s) => s.symbol)),
+    tryQuotes(globalSymbols),
+    tryQuotes(ALL_METALS.map((m) => m.symbol)),
+    tryQuotes(['^GSPC', 'CL=F']),
+  ]);
 
-  // Global stocks volume crowd
-  let globalStockCrowd = [];
-  try {
-    const globalSymbols = ['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META', 'GOOGL', 'AMD', 'COIN', 'MSTR'];
-    const globalQuotes = await fetchQuotesBatch(globalSymbols, 3);
-    globalStockCrowd = globalSymbols.map((sym, i) => {
-      const q = globalQuotes[i];
-      const change = q?.regularMarketChangePercent ?? 0;
-      const vol = q?.regularMarketVolume ?? 0;
-      const volScore = volumeSurgeScore(vol, vol * 0.75);
-      const crowdScore = Math.round(change * 2.5 + volScore * 0.4);
-      return {
-        symbol: sym,
-        name: q?.shortName || sym,
-        price: q?.regularMarketPrice ?? 0,
-        change24h: change,
-        volume: vol,
-        crowdScore,
-        signal: crowdScore > 25 ? 'YOĞUN İLGİ' : crowdScore < -25 ? 'SATIŞ BASKISI' : 'NÖTR',
-        platform: 'Yahoo Finance',
-      };
-    }).sort((a, b) => b.crowdScore - a.crowdScore);
-  } catch { /* skip */ }
+  const bistCrowd = bistStocks.flatMap((s, i) => {
+    const q = bistQuotes[i];
+    if (!q) return [];
+    const crowdScore = crowdScoreOf(q, 2, 0.5);
+    return [{
+      symbol: s.symbol, name: s.name, sector: s.sector,
+      price: q.regularMarketPrice,
+      change24h: q.regularMarketChangePercent ?? 0,
+      volume: q.regularMarketVolume ?? null,
+      crowdScore,
+      signal: crowdScore > 10 ? 'GÜÇLÜ YÜKSELİŞ' : crowdScore < -10 ? 'GÜÇLÜ DÜŞÜŞ' : 'NÖTR',
+      platform: 'BIST',
+    }];
+  }).sort((a, b) => b.crowdScore - a.crowdScore);
 
-  // Metals crowd
-  let metalsCrowd = [];
-  try {
-    const metalSymbols = ALL_METALS.map((m) => m.symbol);
-    const metalQuotes = await fetchQuotesBatch(metalSymbols, 3);
-    metalsCrowd = ALL_METALS.map((m, i) => {
-      const q = metalQuotes[i];
-      const change = q?.regularMarketChangePercent ?? 0;
-      return {
-        id: m.id,
-        name: m.name,
-        symbol: m.symbol,
-        price: q?.regularMarketPrice ?? 0,
-        change24h: change,
-        crowdScore: Math.round(change * 3),
-        signal: change > 1 ? 'GÜVENLİ LİMAN ALIMI' : change < -1 ? 'KAR SATIŞI' : 'NÖTR',
-        platform: 'COMEX/NYMEX',
-      };
-    });
-  } catch { /* skip */ }
+  const globalStockCrowd = globalSymbols.flatMap((symbol, i) => {
+    const q = globalQuotes[i];
+    if (!q) return [];
+    const crowdScore = crowdScoreOf(q, 2.5, 0.4);
+    return [{
+      symbol, name: q.shortName || symbol,
+      price: q.regularMarketPrice,
+      change24h: q.regularMarketChangePercent ?? 0,
+      volume: q.regularMarketVolume ?? null,
+      crowdScore,
+      signal: crowdScore > 10 ? 'GÜÇLÜ YÜKSELİŞ' : crowdScore < -10 ? 'GÜÇLÜ DÜŞÜŞ' : 'NÖTR',
+      platform: 'Yahoo Finance',
+    }];
+  }).sort((a, b) => b.crowdScore - a.crowdScore);
+
+  const metalsCrowd = ALL_METALS.flatMap((m, i) => {
+    const q = metalQuotes[i];
+    if (!q) return [];
+    const change = q.regularMarketChangePercent ?? 0;
+    return [{
+      id: m.id, name: m.name, symbol: m.symbol,
+      price: q.regularMarketPrice,
+      change24h: change,
+      crowdScore: Math.round(change * 3),
+      signal: change > 1 ? 'YÜKSELİŞ' : change < -1 ? 'DÜŞÜŞ' : 'NÖTR',
+      platform: 'COMEX/NYMEX',
+    }];
+  });
 
   // Per-asset crowd scores for analysis engine
   const assetCrowdScores = {};
@@ -155,16 +148,8 @@ export async function gatherCrowdIntelligence(deps) {
     if (m.id === 'silver') assetCrowdScores.silver = m.crowdScore;
   });
 
-  // BIST mapping
   bistCrowd.forEach((b) => {
-    const sym = b.symbol.replace('.IS', '').toLowerCase();
-    if (assetCrowdScores[sym] !== undefined) assetCrowdScores[sym] = b.crowdScore;
-    if (b.sector === 'banka') {
-      assetCrowdScores['bist-bank'] = (assetCrowdScores['bist-bank'] || 0) + b.crowdScore * 0.3;
-      if (sym === 'garan') assetCrowdScores.garan = b.crowdScore;
-      if (sym === 'akbnk') assetCrowdScores.akbnk = b.crowdScore;
-    }
-    if (b.symbol === 'XU100.IS' || b.name?.includes('BIST')) assetCrowdScores.bist100 = b.crowdScore;
+    assetCrowdScores[b.symbol.replace('.IS', '').toLowerCase()] = b.crowdScore;
   });
 
   const bistAvg = bistCrowd.length
@@ -182,17 +167,16 @@ export async function gatherCrowdIntelligence(deps) {
     if (sym === 'aapl') assetCrowdScores.aapl = g.crowdScore;
   });
 
-  const sp500Q = await fetchYahooQuote('^GSPC').catch(() => null);
   assetCrowdScores.sp500 = Math.round((sp500Q?.regularMarketChangePercent ?? 0) * 3);
-  assetCrowdScores.oil = Math.round((await fetchYahooQuote('CL=F').catch(() => null))?.regularMarketChangePercent ?? 0) * 3;
-  assetCrowdScores['usd-try'] = Math.round(fgScore * -0.2 + (cryptoGlobal?.market_cap_change_percentage_24h_usd < 0 ? 15 : -5));
+  assetCrowdScores.oil = Math.round((oilQ?.regularMarketChangePercent ?? 0) * 3);
+  assetCrowdScores['usd-try'] = Math.round(fgScore * -0.2);
 
   // Global crowd consensus index
   const crowdConsensus = Math.round(
     fgScore * 0.25 +
     (cryptoGlobal?.market_cap_change_percentage_24h_usd ?? 0) * 2 +
     bistAvg * 0.2 +
-    (globalStockCrowd[0]?.crowdScore ?? 0) * 0.15
+    (globalStockCrowd.reduce((sum, g) => sum + g.crowdScore, 0) / (globalStockCrowd.length || 1)) * 0.2
   );
 
   // Platform-level signals
@@ -206,28 +190,28 @@ export async function gatherCrowdIntelligence(deps) {
         break;
       case 'feargreed':
         score = fgScore;
-        signal = fearGreedLabel(parseInt(fgCurrent?.value || 50));
+        signal = fgValue == null ? 'VERİ YOK' : fearGreedLabel(fgValue);
         activity = `Endeks: ${fgCurrent?.value || '—'}/100 (${fgTrend >= 0 ? '↑' : '↓'}${Math.abs(fgTrend)})`;
         break;
       case 'yahoo':
         score = Math.round(globalStockCrowd.reduce((s, g) => s + g.crowdScore, 0) / (globalStockCrowd.length || 1));
-        signal = score > 20 ? 'ALIM AĞIRLIKLI' : score < -20 ? 'SATIŞ AĞIRLIKLI' : 'DENGELİ';
+        signal = score > 20 ? 'YÜKSELİŞ AĞIRLIKLI' : score < -20 ? 'DÜŞÜŞ AĞIRLIKLI' : 'DENGELİ';
         activity = `${globalStockCrowd.filter((g) => g.crowdScore > 0).length}/${globalStockCrowd.length} pozitif`;
         break;
-      case 'tradingview':
+      case 'momentum':
         score = Math.round([...globalStockCrowd, ...bistCrowd].filter((x) => Math.abs(x.change24h) > 2).length * 10);
         signal = score > 50 ? 'YÜKSEK MOMENTUM' : 'SINIRLI';
         activity = `${[...globalStockCrowd, ...bistCrowd].filter((x) => Math.abs(x.change24h) > 2).length} güçlü hareket`;
         break;
       case 'bist':
         score = Math.round(bistAvg);
-        signal = score > 15 ? 'TOPLU ALIM' : score < -15 ? 'TOPLU SATIŞ' : 'KARARSIZ';
+        signal = score > 5 ? 'YÜKSELİŞ' : score < -5 ? 'DÜŞÜŞ' : 'KARARSIZ';
         activity = `${bistCrowd.filter((b) => b.crowdScore > 0).length} yükselen / ${bistCrowd.length} hisse`;
         break;
       case 'metals':
         score = Math.round(metalsCrowd.reduce((s, m) => s + m.crowdScore, 0) / (metalsCrowd.length || 1));
         signal = score > 10 ? 'GÜVENLİ LİMAN' : score < -10 ? 'RİSK İŞLEMİ' : 'NÖTR';
-        activity = metalsCrowd.map((m) => `${m.name} %${m.change24h?.toFixed(1)}`).join(', ').slice(0, 80);
+        activity = `${metalsCrowd.filter((m) => m.change24h > 0).length} yükselen / ${metalsCrowd.length} metal`;
         break;
     }
     return { ...p, score, signal, activity };
@@ -245,9 +229,9 @@ export async function gatherCrowdIntelligence(deps) {
   }
   if (fgScore < -30) {
     divergences.push({
-      type: 'FIRSAT',
-      title: 'Kripto: Aşırı Korku = Alım Fırsatı?',
-      desc: 'Tarihsel olarak aşırı korku dönemleri contrarian alım fırsatı sunabilir',
+      type: 'BİLGİ',
+      title: 'Kripto: Aşırı Korku',
+      desc: 'Aşırı korku dönemlerini alım fırsatı sayan yatırımcılar var; garanti değildir',
       severity: 'medium',
     });
   }
@@ -255,17 +239,17 @@ export async function gatherCrowdIntelligence(deps) {
     divergences.push({
       type: 'DİKKAT',
       title: 'BIST vs Global Korku',
-      desc: 'Türk yatırımcılar alırken küresel korku endeksi yüksek — ayrışma var',
+      desc: 'BIST yükselirken küresel korku endeksi yüksek — ayrışma var',
       severity: 'medium',
     });
   }
 
   return {
     crowdConsensus: Math.max(-100, Math.min(100, crowdConsensus)),
-    crowdLabel: crowdConsensus > 30 ? 'YOĞUN ALIM' : crowdConsensus < -30 ? 'YOĞUN SATIŞ' : 'DENGELİ',
+    crowdLabel: crowdConsensus > 30 ? 'OLUMLU' : crowdConsensus < -30 ? 'OLUMSUZ' : 'DENGELİ',
     fearGreed: {
-      value: parseInt(fgCurrent?.value || 50),
-      label: fearGreedLabel(parseInt(fgCurrent?.value || 50)),
+      value: fgValue,
+      label: fgValue == null ? 'Veri yok' : fearGreedLabel(fgValue),
       score: fgScore,
       trend: fgTrend,
       history: fgHistory.slice(0, 7).map((h) => ({
@@ -275,8 +259,8 @@ export async function gatherCrowdIntelligence(deps) {
     },
     trendingCoins,
     volumeLeaders,
-    topGainers,
-    topLosers,
+    topGainers: topOf(1),
+    topLosers: topOf(-1),
     bistCrowd: bistCrowd.slice(0, 12),
     globalStockCrowd,
     metalsCrowd,

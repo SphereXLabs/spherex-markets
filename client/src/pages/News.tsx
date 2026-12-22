@@ -4,28 +4,32 @@ import { api, NewsItem } from '../api';
 import { usePolling, formatDate } from '../hooks';
 import { Loading, ErrorBox } from '../components/UI';
 import NewsModal from '../components/NewsModal';
+import { tr } from '../lib/i18n';
 
 type Tab = 'tr' | 'global' | 'all';
 
 const TABS: { id: Tab; label: string; flag?: string }[] = [
-  { id: 'tr', label: 'Türkiye', flag: '🇹🇷' },
-  { id: 'global', label: 'Dünya', flag: '🌍' },
-  { id: 'all', label: 'Tümü' },
+  { id: 'tr', label: tr('Türkiye'), flag: '🇹🇷' },
+  { id: 'global', label: tr('Dünya'), flag: '🌍' },
+  { id: 'all', label: tr('Tümü') },
 ];
 
 export default function News() {
   const [tab, setTab] = useState<Tab>('tr');
+  const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<NewsItem | null>(null);
 
   const { data, loading, error, refresh } = usePolling(
     () => api.news({ q: query || undefined, region: tab }),
-    180000
+    180000,
+    true,
+    `${tab}:${query}`
   );
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    refresh();
+    setQuery(input.trim());
   };
 
   return (
@@ -36,7 +40,7 @@ export default function News() {
           {TABS.map((t) => (
             <button
               key={t.id}
-              onClick={() => { setTab(t.id); setQuery(''); }}
+              onClick={() => { setTab(t.id); setInput(''); setQuery(''); }}
               className={`px-4 py-2 rounded-md text-sm font-medium transition-colors flex items-center gap-2 ${
                 tab === t.id
                   ? 'bg-spherex-700 text-white'
@@ -50,7 +54,7 @@ export default function News() {
         </div>
         <span className="text-xs text-gray-500 flex items-center gap-1">
           <Newspaper className="w-3 h-3" />
-          {data?.length || 0} haber
+          {data?.length || 0}{' '}{tr('haber')}
         </span>
       </div>
 
@@ -60,29 +64,29 @@ export default function News() {
           type="text"
           placeholder={
             tab === 'tr'
-              ? 'Türkiye ekonomi haberlerinde ara (dolar, bist, faiz...)'
+              ? tr('Türkiye ekonomi haberlerinde ara (dolar, bist, faiz...)')
               : 'Haber ara (bitcoin, tesla, dolar)...'
           }
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
           className="flex-1 bg-surface-card border border-surface-border rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-spherex-600"
         />
         <button
           type="submit"
           className="px-5 py-2.5 bg-spherex-700 hover:bg-spherex-600 text-white text-sm rounded-lg transition-colors"
         >
-          Ara
+          {tr('Ara')}
         </button>
       </form>
 
       {tab === 'tr' && (
         <p className="text-xs text-gray-500">
-          Kaynaklar: Bloomberg HT, Dünya, Anadolu Ajansı, CNN Türk, NTV, Hürriyet, Ekonomim, Para Analiz
+          {tr('Kaynaklar: Bloomberg HT, Dünya, Anadolu Ajansı, CNN Türk, NTV, Hürriyet, Ekonomim, Para Analiz')}
         </p>
       )}
 
-      {loading ? <Loading text="Haberler yükleniyor..." /> :
-       error ? <ErrorBox message={error} onRetry={refresh} /> : (
+      {loading ? <Loading text={tr('Haberler yükleniyor...')} /> :
+       error && !data ? <ErrorBox message={error} onRetry={refresh} /> : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {(data || []).map((n, i) => (
             <button
@@ -97,7 +101,7 @@ export default function News() {
                       {n.source}
                     </span>
                     {n.region === 'tr' && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-500/20 text-red-400">TR</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-500/20 text-red-400">{tr('TR')}</span>
                     )}
                     <span className="text-[10px] text-gray-500">{formatDate(n.date)}</span>
                   </div>
@@ -112,7 +116,7 @@ export default function News() {
           ))}
           {(!data || data.length === 0) && (
             <div className="card text-center py-12 text-gray-500 text-sm col-span-full">
-              {query ? `"${query}" için haber bulunamadı.` : 'Haber bulunamadı.'}
+              {tr('Haber bulunamadı.')}
             </div>
           )}
         </div>

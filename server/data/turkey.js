@@ -11,7 +11,7 @@ export const TURKISH_BANKS = [
   { symbol: 'TSKB.IS', name: 'TSKB', sector: 'banka', type: 'Kalkınma Bankası' },
   { symbol: 'SKBNK.IS', name: 'Şekerbank', sector: 'banka', type: 'Özel Banka' },
   { symbol: 'ICBCT.IS', name: 'ICBC Turkey Bank', sector: 'banka', type: 'Özel Banka' },
-  { symbol: 'KLNMA.IS', name: 'QNB Finans Faktoring', sector: 'banka', type: 'Faktoring' },
+  { symbol: 'KLNMA.IS', name: 'Kalkınma ve Yatırım Bankası', sector: 'banka', type: 'Kalkınma Bankası' },
 ];
 
 // BIST Endeksleri
@@ -21,7 +21,7 @@ export const BIST_INDICES = [
   { symbol: 'XU050.IS', name: 'BIST 50', description: 'En büyük 50 şirket' },
   { symbol: 'XBANK.IS', name: 'BIST Banka', description: 'Bankacılık sektör endeksi' },
   { symbol: 'XUSIN.IS', name: 'BIST Sınai', description: 'Sanayi sektör endeksi' },
-  { symbol: 'XUTUM.IS', name: 'BIST Ticaret', description: 'Ticaret sektör endeksi' },
+  { symbol: 'XUTUM.IS', name: 'BIST Tüm', description: 'Tüm payların endeksi' },
   { symbol: 'XHOLD.IS', name: 'BIST Holding', description: 'Holding sektör endeksi' },
   { symbol: 'XUTEK.IS', name: 'BIST Teknoloji', description: 'Teknoloji sektör endeksi' },
   { symbol: 'XGMYO.IS', name: 'BIST GYO', description: 'Gayrimenkul yatırım ortaklıkları' },
@@ -132,7 +132,6 @@ export const TURKISH_NEWS_FEEDS = [
 
 export const GLOBAL_NEWS_FEEDS = [
   { url: 'https://feeds.bbci.co.uk/news/business/rss.xml', source: 'BBC Business', category: 'global' },
-  { url: 'https://feeds.reuters.com/reuters/businessNews', source: 'Reuters', category: 'global' },
   { url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', source: 'CNBC', category: 'global' },
   { url: 'https://feeds.bloomberg.com/markets/news.rss', source: 'Bloomberg', category: 'global' },
 ];

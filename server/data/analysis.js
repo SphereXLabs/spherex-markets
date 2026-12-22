@@ -1,8 +1,8 @@
 // ─── Duyarlılık Anahtar Kelimeleri ─────────────────────────────────
 export const BULLISH_KEYWORDS = [
   'yükseliş', 'artış', 'rekor', 'güçlü', 'olumlu', 'büyüme', 'rally', 'surge', 'gain',
-  'bullish', 'pozitif', 'alım', 'yükseldi', 'profit', 'kâr', 'kar', 'boost', 'recovery',
-  'toparlanma', 'iyileşme', 'yüksek', 'rekor', 'ath', 'outperform', 'beat', 'exceed',
+  'bullish', 'pozitif', 'alım', 'yükseldi', 'profit', 'kâr', 'boost', 'recovery',
+  'toparlanma', 'iyileşme', 'ath', 'outperform', 'beat', 'exceed',
 ];
 
 export const BEARISH_KEYWORDS = [
@@ -19,13 +19,6 @@ export const GEOPOLITICAL_KEYWORDS = [
   'coup', 'darbe', 'protest', 'protesto', 'referandum',
 ];
 
-export const ECONOMIC_KEYWORDS = [
-  'faiz', 'interest rate', 'enflasyon', 'inflation', 'merkez bankası', 'fed', 'ecb',
-  'tcmb', 'gdp', 'gsyh', 'işsizlik', 'unemployment', 'tüketim', 'consumption',
-  'imalat', 'manufacturing', 'pmi', 'tahvil', 'bond', 'yield', 'getiri', 'bütçe',
-  'budget', 'deficit', 'açık', 'trade', 'ticaret', 'ihracat', 'export', 'ithalat',
-];
-
 export const INFLUENTIAL_SOURCES = {
   'Bloomberg': 95, 'Bloomberg HT': 90, 'Reuters': 95, 'CNBC': 85, 'Financial Times': 90,
   'Wall Street Journal': 90, 'Anadolu Ajansı': 80, 'Dünya Gazetesi': 75,
@@ -39,7 +32,7 @@ export const ASSET_NEWS_MAP = {
   silver: ['gümüş', 'silver', 'xag'],
   bitcoin: ['bitcoin', 'btc', 'kripto', 'crypto'],
   ethereum: ['ethereum', 'eth', 'ether'],
-  'usd-try': ['dolar', 'dollar', 'usd', 'kur', 'tcmb', 'faiz'],
+  'usd-try': ['dolar', 'dollar', 'usd', 'döviz', 'tcmb', 'faiz'],
   'eur-try': ['euro', 'eur', 'ecb'],
   bist: ['bist', 'borsa istanbul', 'xu100', 'hisse'],
   banks: ['banka', 'bank', 'kredi', 'mevduat', 'akbank', 'garanti'],
@@ -66,18 +59,29 @@ export const ANALYSIS_ASSETS = [
   { id: 'sp500', type: 'index', symbol: '^GSPC', name: 'S&P 500', sector: 'global', weight: 1.1 },
 ];
 
+const words = (text) => String(text || '').toLocaleLowerCase('tr').replace(/i̇/g, 'i');
+const patterns = new Map();
+
+/**
+ * Whole-word match. Keywords of 4+ letters also match Turkish suffixes
+ * ("yükseliş" → "yükselişle"); shorter ones must stand alone, so that "kar"
+ * does not match "karar" and "war" does not match "warning".
+ */
+export function mentions(text, keyword) {
+  if (!patterns.has(keyword)) {
+    const k = words(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const suffix = keyword.length >= 4 ? "\\p{L}{0,5}" : '';
+    patterns.set(keyword, new RegExp(`(?<![\\p{L}\\p{N}])${k}${suffix}(?![\\p{L}\\p{N}])`, 'u'));
+  }
+  return patterns.get(keyword).test(words(text));
+}
+
 export function analyzeTextSentiment(text) {
-  const lower = (text || '').toLowerCase();
-  let bull = 0, bear = 0, geo = 0, econ = 0;
-
-  BULLISH_KEYWORDS.forEach((k) => { if (lower.includes(k)) bull++; });
-  BEARISH_KEYWORDS.forEach((k) => { if (lower.includes(k)) bear++; });
-  GEOPOLITICAL_KEYWORDS.forEach((k) => { if (lower.includes(k)) geo++; });
-  ECONOMIC_KEYWORDS.forEach((k) => { if (lower.includes(k)) econ++; });
-
-  const total = bull + bear || 1;
-  const sentiment = ((bull - bear) / total) * 100;
-  return { sentiment, bull, bear, geo, econ, score: sentiment };
+  const count = (keywords) => new Set(keywords.filter((k) => mentions(text, k))).size;
+  const bull = count(BULLISH_KEYWORDS);
+  const bear = count(BEARISH_KEYWORDS);
+  const sentiment = ((bull - bear) / (bull + bear || 1)) * 100;
+  return { sentiment, bull, bear, geo: count(GEOPOLITICAL_KEYWORDS) };
 }
 
 export function getSourceWeight(source) {

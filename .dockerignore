@@ -10,6 +10,9 @@
 **/.DS_Store
 client/tsconfig.tsbuildinfo
 server/data/store.json
+server/var/
 .github
 *.md
 !README.md
+
+server/test

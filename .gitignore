@@ -34,6 +34,7 @@ Desktop.ini
 .cache/
 *.cache
 server/data/store.json
+server/var/
 coverage/
 .nyc_output/
 
