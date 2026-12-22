@@ -61,8 +61,8 @@ export default function PriceChart({ data, color = '#5c7cfa', height = 300, curr
             fontSize: '12px',
           }}
           labelStyle={{ color: '#9ca3af' }}
-          formatter={(value: number) => [
-            value.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 6 }),
+          formatter={(value) => [
+            Number(value).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 6 }),
             currency,
           ]}
         />
