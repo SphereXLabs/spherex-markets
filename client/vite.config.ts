@@ -13,8 +13,12 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
     build: {
-      rollupOptions: {
-        output: { manualChunks: { charts: ['recharts'], react: ['react', 'react-dom', 'react-router-dom'] } },
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [{ name: 'react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ }],
+          },
+        },
       },
     },
     server: {

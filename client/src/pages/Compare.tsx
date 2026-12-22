@@ -81,7 +81,7 @@ export default function Compare() {
               <LineChart data={alignByDay(data)}>
                 <XAxis dataKey="day" tick={{ fill: '#9ca3af', fontSize: 11 }} minTickGap={40} />
                 <YAxis tick={{ fill: '#9ca3af', fontSize: 11 }} />
-                <Tooltip contentStyle={{ background: '#1a1d27', border: '1px solid #2a2f45' }} formatter={(v: number) => `${v.toFixed(2)}%`} />
+                <Tooltip contentStyle={{ background: '#1a1d27', border: '1px solid #2a2f45' }} formatter={(v) => `${Number(v).toFixed(2)}%`} />
                 <Legend />
                 {data.map((d, i) => (
                   <Line key={assetKey(d)} type="monotone" dataKey={assetKey(d)} name={tr(d.name)} connectNulls stroke={COLORS[i]} dot={false} strokeWidth={2} />
