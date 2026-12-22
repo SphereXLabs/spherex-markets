@@ -7,9 +7,16 @@ services:
       - "${PORT:-3001}:3001"
     environment:
       PORT: 3001
-      NODE_ENV: production
-      SERVE_CLIENT: "true"
       CACHE_TTL: "${CACHE_TTL:-60}"
+      RATE_LIMIT: "${RATE_LIMIT:-300}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
       COINGECKO_API_KEY: "${COINGECKO_API_KEY:-}"
-      USER_AGENT: "${USER_AGENT:-SphereXMarkets/1.0}"
+      USER_AGENT: "${USER_AGENT:-SphereXMarkets/2.0}"
+    volumes:
+      - spherex-data:/data
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
+
+volumes:
+  spherex-data:

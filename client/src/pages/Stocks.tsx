@@ -1,25 +1,26 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { usePolling, formatPrice, formatVolume } from '../hooks';
-import { AssetRow, ChangeBadge, Loading, ErrorBox } from '../components/UI';
+import { byNumberDesc, usePolling, formatVolume } from '../hooks';
+import { AssetRow, Loading, ErrorBox } from '../components/UI';
+import { tr } from '../lib/i18n';
 
-type Filter = 'all' | 'NASDAQ' | 'NYSE' | 'BIST';
+type Filter = 'all' | 'NASDAQ' | 'NYSE';
 
 export default function Stocks() {
-  const { data, loading, error, refresh } = usePolling(() => api.stocks.list(), 60000);
+  const { data, loading, error, refresh } = usePolling(() => api.stocks.list('global'), 60000);
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<'name' | 'price' | 'change'>('change');
 
-  if (loading) return <Loading text="Global borsa verileri yükleniyor..." />;
-  if (error) return <ErrorBox message={error} onRetry={refresh} />;
+  if (loading && !data) return <Loading text={tr('Global borsa verileri yükleniyor...')} />;
+  if (error && !data) return <ErrorBox message={error} onRetry={refresh} />;
 
-  let stocks = (data || []).filter((s) => s.market !== 'BIST');
+  let stocks = data || [];
   if (filter !== 'all') stocks = stocks.filter((s) => s.market === filter);
 
   stocks = [...stocks].sort((a, b) => {
     if (sort === 'name') return a.name.localeCompare(b.name);
-    if (sort === 'price') return b.price - a.price;
-    return b.changePercent - a.changePercent;
+    if (sort === 'price') return byNumberDesc(a.price, b.price);
+    return byNumberDesc(a.changePercent, b.changePercent);
   });
 
   const markets: Filter[] = ['all', 'NASDAQ', 'NYSE'];
@@ -38,7 +39,7 @@ export default function Stocks() {
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              {m === 'all' ? 'Tümü' : m}
+              {m === 'all' ? tr('Tümü') : m}
             </button>
           ))}
         </div>
@@ -48,21 +49,21 @@ export default function Stocks() {
           onChange={(e) => setSort(e.target.value as typeof sort)}
           className="bg-surface-card border border-surface-border rounded-lg px-3 py-1.5 text-xs text-gray-300 focus:outline-none focus:border-spherex-600"
         >
-          <option value="change">Değişime göre</option>
-          <option value="price">Fiyata göre</option>
-          <option value="name">İsme göre</option>
+          <option value="change">{tr('Değişime göre')}</option>
+          <option value="price">{tr('Fiyata göre')}</option>
+          <option value="name">{tr('İsme göre')}</option>
         </select>
 
-        <span className="text-xs text-gray-500 ml-auto">{stocks.length} hisse</span>
+        <span className="text-xs text-gray-500 ml-auto">{stocks.length}{' '}{tr('hisse')}</span>
       </div>
 
       {/* Table header */}
       <div className="hidden md:grid grid-cols-[1fr_100px_100px_100px_100px] gap-4 px-4 text-[10px] uppercase tracking-wider text-gray-500 font-medium">
-        <span>Hisse</span>
-        <span className="text-right">Fiyat</span>
-        <span className="text-right">Değişim</span>
-        <span className="text-right">Hacim</span>
-        <span className="text-right">Piyasa Değeri</span>
+        <span>{tr('Hisse')}</span>
+        <span className="text-right">{tr('Fiyat')}</span>
+        <span className="text-right">{tr('Değişim')}</span>
+        <span className="text-right">{tr('Hacim')}</span>
+        <span className="text-right">{tr('Piyasa Değeri')}</span>
       </div>
 
       <div className="space-y-1">

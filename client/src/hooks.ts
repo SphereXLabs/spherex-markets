@@ -1,79 +1,93 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LiveStreamData } from './api';
+import { BROWSER_MODE } from './lib/mode';
+import { tr } from './lib/i18n';
 
-export function usePolling<T>(
-  fetcher: () => Promise<T>,
-  intervalMs = 60000,
-  enabled = true
-) {
+export * from './lib/format';
+
+const REFRESH_EVENT = 'spherex:refresh';
+
+/** Makes every mounted usePolling fetch again. */
+export async function refreshAll() {
+  if (BROWSER_MODE) (await import('./browser/live')).clearLiveCaches();
+  window.dispatchEvent(new Event(REFRESH_EVENT));
+}
+
+/**
+ * Fetches now and every `intervalMs`. Pass everything the fetcher depends on
+ * (filters, page, search text) in `key`: a new key refetches at once and
+ * answers to older requests are dropped.
+ */
+export function usePolling<T>(fetcher: () => Promise<T>, intervalMs = 60000, enabled = true, key = '') {
   const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const latest = useRef(0);
 
   const refresh = useCallback(async () => {
+    const id = ++latest.current;
     try {
-      setError(null);
       const result = await fetcherRef.current();
+      if (id !== latest.current) return;
       setData(result);
+      setError(null);
       setLastUpdate(new Date());
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Veri alınamadı');
+      if (id === latest.current) setError(e instanceof Error ? e.message : tr('Veri alınamadı'));
     } finally {
-      setLoading(false);
+      if (id === latest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!enabled) return;
+    setLoading(true);
     refresh();
-    const id = setInterval(refresh, intervalMs);
-    return () => clearInterval(id);
-  }, [refresh, intervalMs, enabled]);
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, intervalMs);
+    window.addEventListener(REFRESH_EVENT, refresh);
+    return () => {
+      latest.current += 1;
+      clearInterval(timer);
+      window.removeEventListener(REFRESH_EVENT, refresh);
+    };
+  }, [refresh, intervalMs, enabled, key]);
 
   return { data, loading, error, lastUpdate, refresh };
 }
 
-export function formatPrice(price: number, currency = 'USD', decimals?: number): string {
-  if (price == null || isNaN(price)) return '—';
-  const d = decimals ?? (price < 1 ? 6 : price < 100 ? 2 : 0);
-  const symbols: Record<string, string> = {
-    USD: '$', EUR: '€', GBP: '£', TRY: '₺', JPY: '¥',
-  };
-  const sym = symbols[currency] || currency + ' ';
-  if (currency === 'TRY') {
-    return `${price.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ₺`;
-  }
-  return `${sym}${price.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
-}
+/** Header ticker: server-sent events, or polling in the browser-only build. */
+export function useLiveData() {
+  const [data, setData] = useState<LiveStreamData | null>(null);
+  const [connected, setConnected] = useState(false);
 
-export function formatChange(change: number): string {
-  if (change == null || isNaN(change)) return '—';
-  const sign = change >= 0 ? '+' : '';
-  return `${sign}${change.toFixed(2)}%`;
-}
+  useEffect(() => {
+    if (BROWSER_MODE) {
+      let cancelled = false;
+      const poll = async () => {
+        const { liveTick } = await import('./browser/live');
+        const tick = await liveTick();
+        if (cancelled) return;
+        setData(tick);
+        setConnected(tick.sourcesOk > 0);
+      };
+      poll();
+      const timer = setInterval(() => { if (!document.hidden) poll(); }, 30000);
+      window.addEventListener(REFRESH_EVENT, poll);
+      return () => { cancelled = true; clearInterval(timer); window.removeEventListener(REFRESH_EVENT, poll); };
+    }
+    // EventSource reconnects by itself after a dropped connection.
+    const es = new EventSource('/api/stream');
+    es.onmessage = (event) => {
+      const tick: LiveStreamData = JSON.parse(event.data);
+      setData(tick);
+      setConnected(tick.sourcesOk > 0);
+    };
+    es.onerror = () => setConnected(false);
+    return () => es.close();
+  }, []);
 
-export function formatVolume(vol: number): string {
-  if (!vol) return '—';
-  if (vol >= 1e12) return `${(vol / 1e12).toFixed(2)}T`;
-  if (vol >= 1e9) return `${(vol / 1e9).toFixed(2)}B`;
-  if (vol >= 1e6) return `${(vol / 1e6).toFixed(2)}M`;
-  if (vol >= 1e3) return `${(vol / 1e3).toFixed(1)}K`;
-  return vol.toLocaleString();
-}
-
-export function formatDate(date: string | number): string {
-  const d = new Date(date);
-  return d.toLocaleDateString('tr-TR', {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-}
-
-export function timeAgo(date: Date | null): string {
-  if (!date) return '';
-  const sec = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (sec < 60) return `${sec} sn önce`;
-  if (sec < 3600) return `${Math.floor(sec / 60)} dk önce`;
-  return `${Math.floor(sec / 3600)} sa önce`;
+  return { data, connected };
 }

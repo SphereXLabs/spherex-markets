@@ -9,17 +9,19 @@
 
 **Live demo:** [https://spherexlabs.github.io/spherex-markets/](https://spherexlabs.github.io/spherex-markets/)
 
-> On GitHub Pages the UI shows **Canlı Piyasa Verisi** with source count + last refresh time: Frankfurter / ER-API (FX), Binance + CoinGecko (crypto), gold-api / Yahoo (metals & gram TRY), Yahoo chart via `allorigins` → `corsproxy.io` (BIST & US equities), and Google News RSS for headlines. **Yenile** clears caches and force-refetches all providers. Timed-out items may show **Önbellek** — never silent fake prices.
+> The GitHub Pages build has no backend. It reads Frankfurter / ER-API (FX), CoinGecko or Binance (crypto) and gold-api (metals) directly. Stock prices and news go through the public relays `allorigins` and `corsproxy.io`, which can be slow, incomplete, or alter the data. Investment analysis, TEFAS, reports and accounts need the server. Nothing is filled in with sample prices: missing data is shown as missing.
 
 ---
 
 ## Overview
 
-SphereX Markets is a production-ready monorepo:
+SphereX Markets is a monorepo:
 
-- **Client** — React 18 + TypeScript (strict) + Vite + Tailwind
-- **Server** — Express API with in-memory/stale caching, graceful fallbacks when Yahoo Finance, CoinGecko, Frankfurter, or RSS feeds rate-limit / go offline
-- **Focus** — BIST & global equities, crypto, TRY crosses, metals, TR macro indicators, economic calendar, alerts, watchlist, portfolio, and daily reports
+- **Client** — React 18 + TypeScript (strict) + Vite + Tailwind; Turkish and English, desktop and mobile
+- **Server** — Express 5 API with caching, SQLite storage and optional accounts
+- **Shared** — portfolio maths, calendar and macro code used by both the server and the browser-only build
+
+If a provider is down, the API returns the last real response (up to 6 hours old, marked `X-SphereX-Data: stale`) or `503`. It never invents prices.
 
 ---
 
@@ -42,7 +44,7 @@ SphereX Markets is a production-ready monorepo:
 │         └──── /api ──proxy────────┘                         │
 │                           │                                 │
 │           Yahoo Finance · CoinGecko · Frankfurter · RSS     │
-│           (+ stale cache & offline fallback payloads)       │
+│        (+ stale cache) · SQLite for accounts & user data    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -56,11 +58,10 @@ SphereX Markets is a production-ready monorepo:
 - **FX / TRY** — Frankfurter-backed major pairs + history
 - **Precious & industrial metals** — USD and TRY/gram views
 - **Economic indicators** — S&P, BIST, VIX, oil, bonds, DXY
-- **TR macro + calendar** — Turkey indicators & upcoming events
+- **TR macro + calendar** — World Bank yearly data, Forex Factory's weekly calendar, and estimated TurkStat release days (marked as estimates). A few hand-entered 2025 figures are marked as archived. CBRT (TCMB EVDS) is not connected because it needs an API key.
 - **News** — Turkish & global RSS aggregation
-- **Portfolio / alerts / watchlist** — local + API-backed tracking
-- **Analysis & tools** — signals, scenarios, daily report export
-- **Resilience** — NodeCache + long-lived stale cache + static fallbacks
+- **Portfolio / alerts / watchlist** — stored per browser session, or in an optional account
+- **Analysis & tools** — experimental signals from keyword matching and price/volume data (not back-tested), scenarios, daily report export
 
 ---
 
@@ -68,7 +69,7 @@ SphereX Markets is a production-ready monorepo:
 
 ### Prerequisites
 
-- Node.js **18+** (20 LTS recommended)
+- Node.js **22.13+** (uses the built-in SQLite module)
 - npm 9+
 
 ### Install
@@ -90,11 +91,14 @@ All variables in `.env.example` are **optional**. Defaults work for local develo
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PORT` | `3001` | API server port |
-| `NODE_ENV` | `development` | Runtime mode |
 | `CACHE_TTL` | `60` | Live cache TTL (seconds) |
 | `SERVE_CLIENT` | `false` | Serve `client/dist` from Express |
+| `DATA_DIR` | `server/var` | Folder of the SQLite database |
+| `RATE_LIMIT` | `300` | API requests per minute and IP |
+| `AUTH_RATE_LIMIT` | `20` | Sign-in/sign-up attempts per 15 minutes and IP |
+| `TRUST_PROXY` | `false` | Number of reverse proxies in front of the app |
 | `COINGECKO_API_KEY` | _(empty)_ | Optional CoinGecko rate-limit boost |
-| `USER_AGENT` | `SphereXMarkets/1.0` | Outbound request User-Agent |
+| `USER_AGENT` | `SphereXMarkets/2.0` | Outbound request User-Agent |
 
 ### Development
 
@@ -126,19 +130,23 @@ Or without Compose:
 
 ```bash
 docker build -t spherex-markets .
-docker run --rm -p 3001:3001 spherex-markets
+docker run --rm -p 3001:3001 -v spherex-data:/data spherex-markets
 ```
+
+User data lives in the `spherex-data` volume (`/data/spherex.db`). Back that file up; deleting the volume deletes all accounts.
+
+When exposing the app to the internet, put it behind an HTTPS reverse proxy and set `TRUST_PROXY=1`, so cookies are marked `Secure` and rate limits apply per visitor.
 
 ### GitHub Pages
 
-Every push to `main` builds the client with `base: /spherex-markets/` and deploys via `.github/workflows/pages.yml`.  
+Every push to `main` builds the client with `VITE_BASE=/spherex-markets/ VITE_DATA_MODE=browser` and deploys via `.github/workflows/pages.yml`.  
 Enable **Settings → Pages → Source: GitHub Actions** once on the repository.
 
 ### Quality checks
 
 ```bash
 npm run typecheck   # client tsc --noEmit
-npm test            # server node:test API suite
+npm test            # server (node:test) and client (vitest) suites
 npm run ci          # typecheck + test + vite build
 ```
 
@@ -167,19 +175,22 @@ npm run ci          # typecheck + test + vite build
 | `GET` | `/api/macro/turkey` | Turkey macro + outlook |
 | `GET` | `/api/calendar` | Economic calendar |
 | `GET` | `/api/news?region=&q=` | News feed |
-| `GET` | `/api/news/turkey` | TR news shortcut |
 | `GET` | `/api/search?q=` | Cross-asset search |
 | `GET` | `/api/analysis` | Full investment analysis |
-| `GET` | `/api/portfolio/:id` | Portfolio CRUD helper |
-| `POST` | `/api/portfolio/:id` | Save portfolio |
-| `GET` | `/api/portfolio/:id/value` | Mark-to-market values |
-| `GET` | `/api/alerts` | Price alerts |
-| `GET` | `/api/watchlist` | Watchlist |
+| `GET` | `/api/compare?assets=` | 90-day performance of 2–4 assets |
+| `GET`/`POST` | `/api/portfolio` | Read / replace your portfolio |
+| `GET` | `/api/portfolio/value` | Current values, totals in TRY and USD |
+| `GET`/`POST`/`DELETE` | `/api/alerts`, `/api/alerts/:id` | Price alerts |
+| `POST` | `/api/alerts/check` | Check your alerts now |
+| `GET`/`POST`/`DELETE` | `/api/watchlist`, `/api/watchlist/:id` | Watchlist |
+| `POST` | `/api/risk/analyze`, `/api/scenario` | Portfolio risk and what-if |
+| `GET` | `/api/auth/me` | Current account |
+| `POST` | `/api/auth/register`, `login`, `logout`, `delete` | Account management |
 | `GET` | `/api/tefas` | TEFAS fund snapshot |
 | `GET` | `/api/report/daily` | Daily market report |
 | `GET` | `/api/stream` | Live SSE tick stream |
 
-When upstream APIs fail, many market routes return **stale** or **fallback** payloads with `X-SphereX-Data: stale|fallback` instead of hard 500s.
+User data endpoints act on the caller's own session cookie; there are no user ids in the URLs.
 
 ---
 
@@ -187,8 +198,9 @@ When upstream APIs fail, many market routes return **stale** or **fallback** pay
 
 ```
 spherex-markets/
-├── client/                 # React + Vite UI (+ demo/ live fallback)
+├── client/                 # React + Vite UI (browser/ = build without a backend)
 ├── server/                 # Express API
+├── shared/                 # Code used by both
 ├── .github/workflows/
 │   ├── ci.yml              # typecheck · test · build
 │   └── pages.yml           # GitHub Pages deploy
@@ -205,13 +217,16 @@ spherex-markets/
 
 - No hardcoded API keys or personal machine paths are committed
 - Secrets belong only in `.env` (gitignored); use `.env.example` as the template
-- `server/data/store.json` (alerts/watchlist runtime store) is gitignored
+- Passwords are hashed with scrypt and session tokens with SHA-256; cookies are `HttpOnly` and `SameSite=Lax`
+- Cross-site writes are rejected, there is no CORS, a Content-Security-Policy is set, and requests are rate-limited and size-limited
+- There is no password reset, since the app stores no e-mail address
+- The database (`server/var/` or `DATA_DIR`) is gitignored
 
 ---
 
 ## Disclaimer
 
-SphereX Markets is provided for **educational and informational purposes only**. It is **not** investment advice, a brokerage, or a trading platform. Market data may be delayed, incomplete, or approximate (especially when fallback payloads are served). Always verify prices with licensed data providers before making financial decisions. SphereX Labs and contributors accept no liability for trading losses or decisions made using this software.
+SphereX Markets is provided for **educational and informational purposes only**. It is **not** investment advice, a brokerage, or a trading platform. Market data may be delayed, incomplete, or approximate . Always verify prices with licensed data providers before making financial decisions. SphereX Labs and contributors accept no liability for trading losses or decisions made using this software.
 
 ---
 

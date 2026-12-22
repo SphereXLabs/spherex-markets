@@ -1,37 +1,26 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { AppProvider } from './context/AppContext';
 import App from './App';
-import { clearLiveCaches } from './demo/live';
+import { getLang } from './lib/i18n';
+import { applyTheme, getTheme } from './lib/theme';
 import './index.css';
 
-// Yenile button sets ?_r=… — force uncached provider fetches on this load
-try {
-  const boot = new URL(window.location.href);
-  if (boot.searchParams.has('_r')) {
-    clearLiveCaches();
-    boot.searchParams.delete('_r');
-    window.history.replaceState({}, '', boot.toString());
-  }
-} catch { /* */ }
+const base = import.meta.env.BASE_URL;
 
-const rawBase = import.meta.env.BASE_URL || '/';
-const basename = rawBase === './' || rawBase === '/' ? undefined : rawBase.replace(/\/$/, '');
+document.documentElement.lang = getLang();
+applyTheme(getTheme());
 
-if ('serviceWorker' in navigator) {
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    const swUrl = `${rawBase.endsWith('/') ? rawBase : `${rawBase}/`}sw.js`;
-    navigator.serviceWorker.register(swUrl).catch(() => {});
+    navigator.serviceWorker.register(`${base}sw.js`, { updateViaCache: 'none' }).catch(() => {});
   });
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <BrowserRouter basename={basename}>
-      <AppProvider>
-        <App />
-      </AppProvider>
+    <BrowserRouter basename={base.replace(/\/$/, '') || undefined}>
+      <App />
     </BrowserRouter>
   </React.StrictMode>
 );

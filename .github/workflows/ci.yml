@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master, develop]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,7 +26,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -41,6 +44,11 @@ jobs:
         working-directory: client
         run: npm ci
 
+      - name: Audit runtime dependencies
+        run: |
+          npm audit --prefix server --omit=dev --audit-level=high
+          npm audit --prefix client --omit=dev --audit-level=high
+
       - name: Typecheck (strict)
         working-directory: client
         run: npx tsc --noEmit
@@ -49,6 +57,10 @@ jobs:
         working-directory: server
         env:
           NODE_ENV: test
+        run: npm test
+
+      - name: Client tests
+        working-directory: client
         run: npm test
 
       - name: Production Vite build

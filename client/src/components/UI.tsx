@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom';
 import { formatPrice, formatChange } from '../hooks';
+import { tr } from '../lib/i18n';
 
 interface ChangeBadgeProps {
-  value: number;
+  value: number | null | undefined;
   size?: 'sm' | 'md';
 }
 
 export function ChangeBadge({ value, size = 'sm' }: ChangeBadgeProps) {
-  const isUp = value >= 0;
+  const color = value == null ? 'text-gray-500 px-2 py-0.5 text-xs font-mono' : value >= 0 ? 'badge-up' : 'badge-down';
   const cls = size === 'md' ? 'text-sm px-2.5 py-1' : '';
   return (
-    <span className={`${isUp ? 'badge-up' : 'badge-down'} ${cls}`}>
+    <span className={`${color} ${cls}`}>
       {formatChange(value)}
     </span>
   );
@@ -22,7 +23,7 @@ interface MiniSparklineProps {
 }
 
 export function MiniSparkline({ data, positive }: MiniSparklineProps) {
-  if (!data?.length) return null;
+  if (!data || data.length < 2) return null;
   const min = Math.min(...data);
   const max = Math.max(...data);
   const range = max - min || 1;
@@ -46,21 +47,20 @@ export function MiniSparkline({ data, positive }: MiniSparklineProps) {
 }
 
 interface AssetRowProps {
-  type: 'stock' | 'crypto';
+  type: 'stock' | 'crypto' | 'metal';
   id: string;
   name: string;
   symbol: string;
-  price: number;
-  change: number;
+  price: number | null;
+  change: number | null;
   image?: string;
   currency?: string;
   extra?: React.ReactNode;
 }
 
 export function AssetRow({ type, id, name, symbol, price, change, image, currency, extra }: AssetRowProps) {
-  const linkId = type === 'crypto' ? id : symbol;
   return (
-    <Link to={`/detay/${type}/${linkId}`} className="card-hover flex items-center gap-4 py-3 px-4">
+    <Link to={`/detay/${type}/${encodeURIComponent(id)}`} className="card-hover flex items-center gap-3 sm:gap-4 py-3 px-3 sm:px-4">
       {image ? (
         <img src={image} alt={name} className="w-8 h-8 rounded-full" />
       ) : (
@@ -84,7 +84,7 @@ export function AssetRow({ type, id, name, symbol, price, change, image, currenc
 interface StatCardProps {
   label: string;
   value: string;
-  change?: number;
+  change?: number | null;
   icon?: React.ReactNode;
 }
 
@@ -96,7 +96,7 @@ export function StatCard({ label, value, change, icon }: StatCardProps) {
         {icon}
       </div>
       <div className="text-xl font-bold text-white font-mono">{value}</div>
-      {change !== undefined && (
+      {change != null && (
         <div className="mt-1"><ChangeBadge value={change} /></div>
       )}
     </div>
@@ -107,7 +107,7 @@ interface LoadingProps {
   text?: string;
 }
 
-export function Loading({ text = 'Veriler yükleniyor...' }: LoadingProps) {
+export function Loading({ text = tr('Veriler yükleniyor...') }: LoadingProps) {
   return (
     <div className="flex flex-col items-center justify-center py-20 gap-3">
       <div className="w-8 h-8 border-2 border-spherex-600 border-t-transparent rounded-full animate-spin" />
@@ -127,7 +127,7 @@ export function ErrorBox({ message, onRetry }: ErrorBoxProps) {
       <p className="text-red-400 text-sm mb-3">{message}</p>
       {onRetry && (
         <button onClick={onRetry} className="text-xs text-spherex-400 hover:text-spherex-300 underline">
-          Tekrar dene
+          {tr('Tekrar dene')}
         </button>
       )}
     </div>

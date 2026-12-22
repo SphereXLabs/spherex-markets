@@ -73,3 +73,16 @@ html.theme-light .bg-surface-card {
 html.theme-light .border-surface-border {
   @apply border-gray-200;
 }
+
+@layer components {
+  .field {
+    @apply bg-surface border border-surface-border rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-spherex-600;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-spherex-700 hover:bg-spherex-600 text-sm rounded-lg transition-colors disabled:opacity-50;
+    color: #fff;
+  }
+  .icon-btn {
+    @apply flex items-center justify-center gap-1 h-9 min-w-9 px-2 shrink-0 rounded-lg bg-surface-card border border-surface-border text-gray-400 hover:text-white transition-colors;
+  }
+}
